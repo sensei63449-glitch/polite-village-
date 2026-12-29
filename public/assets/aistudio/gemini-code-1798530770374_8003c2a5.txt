@@ -1,0 +1,126 @@
+# OPEN-WORLD ENVIRONMENT BIBLE — "A VERY POLITE CITY" (STAGE 1: WORLD ONLY)
+# Rule #1: BUILD THE ENTIRE SEAMLESS TOWN + OUTER TERRAIN FIRST.
+# Rule #2: ZERO timeline, ZERO scripted cameras, ZERO characters in Stage 1.
+#          Only WASD + Mouse Free-Fly / Eye-Level Walk camera + Time-of-Day & Wetness controls.
+# Scale Lock: 1.0 unit = 1.0 meter | Origin (0,0,0) = Central Pottery Market Well
+# Axes: -X = West Gate & Approach | +X = East Exit Road | +Z = South River Canyon | -Z = North
+
+---
+
+## 1. SEAMLESS WORLD TOPOLOGY (ONE CONTINUOUS MAP)
+Everything connects physically so you can fly from the West Approach Road, through the Gatehouse, down Main Avenue, into the Inn, over the South Wall to the Brass Horn, and out the East Exit Road without loading screens:
+
+- **Outer Valley Basin (`1.6 km × 1.6 km` terrain mesh):** Rolling highland plateau around `y = 0.0 m` (`±4 m` gentle hills outside the wall), framed by a low-poly distant mountain rim (`r = 700–1200 m`, height `+180 m to +280 m`).
+- **Octagonal Walled Town (`320 m × 320 m` interior):** Flat paved urban dish (`y = 0.0 m`) enclosed by a continuous **30.0 m tall × 8.5 m thick octagonal fortress wall** with **8 square corner watchtowers (`36.0 m` tall)** and a `6.0 m` cobblestone Perimeter Ring Lane inside the walls.
+  - **Inward Spike Lock:** Outer battlement face is clean stone; inner top ledge (`y = 29.5 m`) carries a continuous dense row of **3.5 m dark iron spikes angled 45° inward** over the town.
+- **West Approach Road (`x: -550 m to -160 m`):** Winding `5.5 m` wide packed-dirt + broken-cobble road with twin cart ruts, stone milestones, boulders, and pine clusters leading to the **West Gatehouse** (`11 m × 7.5 m` bolted portcullis + `1.6 m × 2.6 m` narrow wooden side-door + tucked stone guard shack).
+- **Radial + Ring Street Grid Inside Town:**
+  - **Gate Plaza (`x: -152 m to -122 m`):** Wide cobbled staging court behind the West Gatehouse.
+  - **Main Avenue (`x: -122 m to +152 m`, `9.0 m` wide + `1.5 m` raised curbs):** Slightly cambered wet cobblestones passing under **two weathered stone archway bridges** before opening into the **Central Pottery Market Square (`r = 28 m`)** with its roofed stone well and 6 canvas market stalls.
+  - **8 Radial Spokes & 12 Dense Courtyard Blocks:** Tightly packed 2- to 4-story buildings forming narrow `3.2 m` cross-alleys, hanging signposts, and recessed courtyards (flat skyline under `14 m`—zero castle keeps or spires).
+  - **Inn Lane & Ground-Floor Inn (South-West Sector, `x: -68 m, z: +44 m`):** Hero `12 m × 10 m` half-timber inn featuring a true walkable `6.0 m × 5.0 m × 3.2 m` ground-floor interior behind a `1.35 m` flat-threshold door (plank floor, bed, teacup stool, cross-bar shutters, brass sconce, cutaway roof/wall toggle).
+- **South River Canyon Gorge (`z: +168 m` outside South Wall):** Sheer `45 m` limestone cliff drop into animated blue-grey river rapids + rising mist billboards. Connected by a `2.8 m` cliff trail branching off the West Approach Road to the **South Wall Horn Platform**:
+  - **9.0 m River Waterwheel** + interlocking timber spur gears + eccentric cam striker drum (`2.0 s` mechanical beat).
+  - **15.0 m Oxidized Brass War-Horn** mounted on multi-tier braced timber scaffolding angled `25°` upward against the outer stone wall + repair camp crates, tool chest, rope coils, and oil barrels.
+- **East Exit Road (`x: +160 m to +800 m`):** Dead-straight `5.5 m` dirt-and-cobble road over barren open plain with **zero trees within `±60 m`** for a clean sunset silhouette shot back toward the walled city.
+
+---
+
+## 2. THE "ZERO PRIMITIVE BOX" AAA ARCHITECTURE RULE
+Never build a house from a plain textured cube. Assemble every building in the modular kit from **8 layered 3D sub-parts** (merged/instanced per material for high FPS):
+
+1. **Heavy Stone Plinth Base (`y: -0.4 m to +3.2 m`):** Slightly wider than upper floors (`+0.12 m` ledge), dark damp mortar darkening near ground contact, beveled stone corner quoins on all four vertical edges.
+2. **Deeply Recessed Openings (`0.22 m` wall inset):** Every window and arched doorway is physically recessed—never painted flat onto a wall—with stone sills, timber lintels, mullioned glass panes, and hinged wooden slat shutters (`Day: open` / `Dusk: slammed`).
+3. **Protruding Half-Timber Frame (`+0.06 m` relief):** Horizontal floor beams, vertical studs, and diagonal X-braces physically proud of the weathered lime-plaster walls (`#D8D0C0`, `#C7BDA8`, `#BCB9B0`).
+4. **Overhanging Eaves & Timber Corbels:** Pitched `40°` roofs overhanging walls by `0.55 m`, supported by carved diagonal wood brackets + fascia boards.
+5. **Layered Roof Details:** Ridged terracotta (`#9C5C44`) or slate (`#565E66`) tile planes, ridge caps, attic dormer gables, and weathered brick chimney stacks with chimney pots.
+6. **Vertical Plumbing & Ironwork:** Copper/iron rain gutters along eaves feeding corner downspouts down to street level, plus wrought-iron wall gaslamp brackets (`y = 3.6 m`) with glass lantern housings.
+7. **Grounded Street Micro-Geometry (Never a Flat Plane):**
+   - Cambered cobblestone roadbed (`+0.12 m` center crown) with damp specular puddle masks.
+   - Raised stone sidewalk curbs (`+0.16 m` height, beveled blocks) with **recessed cast-iron storm drain grates** every `18 m`.
+   - Iron street bollards, stone archway bridges spanning Main Avenue, oak barrels, timber cargo crates, leaning wooden planks, canvas market canopies, and the hero **wooden pottery cart** stacked with clay amphorae.
+8. **Material & Lighting Realism:**
+   - Multi-tone procedural PBR `CanvasTexture` maps (albedo + normal + roughness with wet-puddle contrast) on `MeshStandardMaterial`—100% exportable to Blender Principled BSDF.
+   - **Cool Overcast Sky (`#9AA6B0`) vs. Warm 2800K Gaslamp Amber (`#FFB84D`)** contrast, crisp shadow maps, distance `FogExp2`, subtle high-threshold bloom on lantern filaments only.
+
+---
+
+## 3. STRICT 5-PASS WORLD BUILD ORDER (NO TRUNCATION)
+Build and verify one pass at a time—do NOT start Stage 2 (Cameras/Shots) until Pass 5 looks like a real game:
+
+- **Pass 1 — Macro World Shell & Fortress:** Full `1.6 km` terrain + South `45 m` canyon gorge + West/East roads + `30 m` octagonal fortress wall + 8 watchtowers + `45°` inward spikes + West Gatehouse. *(Verify scale by flying through the gate.)*
+- **Pass 2 — AAA Modular Building Kit & All 12 Urban Blocks:** Build the 8-layer `Townhouse 2F`, `Townhouse 3F`, `Corner Shop`, and `Hero Inn` prefabs (instanced/merged cleanly) and populate the entire radial town layout with zero overlapping footprints or floating plinths.
+- **Pass 3 — Ultra-Detail Streets, Archways, Market & Clutter:** Add cambered wet cobbles, curbs, storm drain grates, stone archway bridges, Central Well, market stalls, pottery cart (Intact/Smashed toggle), barrels/crates, iron bollards, and glowing wrought-iron gaslamps across the entire street network.
+- **Pass 4 — South Wall Horn Rig, Inn Interior & Outer Biome:** Add the `15 m` brass war-horn + `9 m` waterwheel + `2.0 s` striker + river rapids/mist + repair camp crates, finish the walkable Ground-Floor Inn cutaway room, and scatter instanced highland pines/boulders along outer ridges.
+- **Pass 5 — Look-Dev Polish & Clean Blender `.glb` Export:** Tune overcast/dusk/night/sunset lighting presets, wet cobble puddle reflections, Day/Dusk/Night shutter lockdown switch, and clean `.glb` export (excluding helper fog planes).
+
+---
+
+## 4. STAGE 2 (ONLY AFTER THE WHOLE TOWN IS APPROVED)
+Once the town looks ultra-detailed from ground level to rooftops, bolt on the **Cinema Camera Director**:
+- Bookmarked 9:16 Shots for all 7 Episode 1 beats (using the exact same continuous world—no separate mini-sets).
+- Full-cast exportable `ANCHOR_*` Empties + toggleable Ghost Proxies for Pino, Kaze, and NPCs.
+- 30fps Blender Z-up Camera `.json` exporter + PNG / Contact Sheet capture.
+## 5. MANDATORY ENGINEERING, STORY & BLENDER ADDENDUM (LOCK FROM PASS 1)
+
+1. **ENGINE & AUDIT GUARDRAILS (DAY 1):**
+   - Pin Three.js r160+ (`outputColorSpace = THREE.SRGBColorSpace`, `OutputPass`, zero deprecated APIs).
+   - Enable `stencil: true` on `WebGLRenderer` AND `stencilBuffer: true` on the HalfFloat MSAA `EffectComposer` target from Pass 1 so Pass 4's Inn Cutaway caps never render hollow.
+   - Include `spatialLock.ts` (analytical `getGroundY(x, z)` slope sampling + AABB overlap check + `userData.embedDepth` for embedded plinths/boulders), `worldAudit.ts` (non-freezing chunked async spatial scan via `requestAnimationFrame` with a UI "Audit World" button), and `LESSONS_LEARNED.md` updated after every pass.
+
+2. **STORY-SPECIFIC MICRO-PROPS & SYNC:**
+   - **East Exit Gate:** Include an arched East Gate tunnel opening onto the dead-straight 800m Exit Road + a strict `25m` tree-free grass apron around the outer fortress perimeter.
+   - **South Horn Shootout Beam:** Place a stout `0.35m × 0.35m` vertical timber support post right next to the Horn Platform repair crates (for the sleeve-pinning shot).
+   - **Silent-City Clues:** Add subtle soot-stained/patched masonry near Market Square, heavy iron crossbar latches on shutters, and weathered blank wooden notice boards (no unreadable text).
+   - **Shared 2.0s Clock:** Drive the waterwheel, cam striker, horn vibration, and Inn teacup ripples from one deterministic `2.0s (0.5Hz)` cycle.
+
+3. **BLENDER-READY HIERARCHY & <180 DRAW-CALL BUDGET:**
+   - Instance/merge static repeating masonry, roofs, curbs, and foliage per material for smooth PC framerate, BUT keep interactive/animated assets as clean unmerged named nodes: `HERO_INN_DOOR`, `HERO_INN_CUTAWAY_SHELL`, `HERO_TEACUP_WATER`, `HERO_POTTERY_CART_INTACT`, `HERO_POTTERY_CART_SMASHED`, `HERO_SHUTTERS_GROUP`, `HORN_WATERWHEEL`, `HORN_GEAR_TRAIN`, `HORN_CAM_STRIKER`, `HORN_BRASS_BELL`.
+   - Organize the scene graph under clean parent groups (`TERRAIN`, `FORTRESS_WALL`, `TOWN_BLOCKS`, `STREETS_CLUTTER`, `HERO_INN`, `HERO_HORN_RIG`, `OUTER_BIOME`, `CHARACTER_ANCHORS`) and support exporting either **Full World `.glb`** OR **Individual Zone `.glb`** (all locked to shared origin `(0,0,0)`). Strip `userData.excludeFromGlbExport = true` helpers automatically.
+
+4. **FREE-FLY SCALE CHECKER (HOTKEY `G`):**
+   - Pressing `G` drops/toggles translucent `1.65m` (Pino) and `2.15m × 0.85m × 1.32m` (Kaze) scale ghosts onto `getGroundY(x, z)` in front of the free-fly camera (`excludeFromGlbExport = true`) so doorway heights, street widths, and cliff trail clearances can be verified by eye during every pass.
+## 6. MODULAR HOUSE ARCHETYPES & HOTEL FLOOR-BY-FLOOR LOCK (LD-102 & LD-103)
+
+### A. 5 TOWN BUILDING PREFABS (PASS 2 — CLOSED EXTERIOR SHELLS)
+Standard floor heights across all prefabs: 1F Stone Plinth = 3.4m | 2F = 3.0m | 3F = 2.8m | 4F = 2.6m (All bases embed -0.4m via `userData.embedDepth = 0.4`).
+- `TYPE_A_SHOP_2F`: 8.0m × 8.0m × 9.2m (Main Ave & Market Square ground shops).
+- `TYPE_B_TOWNHOUSE_3F`: 7.0m × 9.0m × 12.2m (Narrow rowhouses + attic dormer + chimney).
+- `TYPE_C_CORNER_3F`: 10.0m × 10.0m × 12.6m (Chamfered 45° corner lot with dual facades for radial street junctions).
+- `TYPE_D_PERIMETER_4F`: 11.0m × 9.0m × 14.8m (Outer-ring tenements; STRICT skyline cap < 15.0m).
+- `TYPE_E_ARCHWAY_BRIDGE`: 9.0m span × 3.5m depth × 4.2m clearance (Bridging alleys & Main Ave).
+- **4 Material Swaps:** (01) Aged Cream Plaster + Terracotta, (02) Ochre Plaster + Weathered Terracotta, (03) Moss Grey Plaster + Dark Slate, (04) Exposed Brick/Timber + Weathered Slate.
+- **Closed Shell Rule:** 98% of town buildings have NO modeled interiors—only 0.22m physically recessed shuttered windows backed by dark interior backing planes.
+
+### B. HERO GROUND-FLOOR INN FLOOR STACK (PASS 4 — WALKABLE FLOOR 1 ONLY)
+- **Total Building Footprint:** 12.0m (W) × 10.0m (D) × 9.8m (H) on a -0.4m embedded stone plinth at Inn Lane (`x: -68m, z: +44m`).
+- **FLOOR 1 (`y = 0.0m to +3.4m` — TRUE WALKABLE INTERIOR):**
+  1. `INN_LOBBY` (5.5m × 9.2m, street side): 1.4m flat-threshold street door (zero steps), wooden reception desk + key rack, hanging gaslamp, heavy latched front shutters, and a closed/locked wooden stair rising toward 2F.
+  2. `PINO_ROOM_101` (6.0m × 5.0m, rear-east ground corner): Wide 1.35m flat-threshold interior doorway (zero steps). Place **Kaze Parking Bay (`2.2m × 1.1m`) strictly INSIDE Room 101** near the door angled toward the threshold, Wooden Bed + Clay Teacup Stool (2.0s water ripple) on the opposite wall, latched back shutters, brass wall sconce (`#FFB84D`), and unobstructed quick-draw sightline to the 1.35m door.
+- **FLOOR 2 & ROOF (`y = +3.4m to +9.8m` — CLOSED CUTAWAY SHELL):**
+  - Modeled as a closed exterior half-timber & terracotta roof cap (ZERO interior rooms), grouped under `HERO_INN_CUTAWAY_SHELL` and tagged `userData.cutawayTarget = true` so toggling Cutaway lifts/slices Floor 2 + Roof cleanly with solid stencil caps to expose Floor 1.
+- **Only Other Walkable Interior:** West Gate Guard Shack (`3.5m × 3.5m`, single room, simple wooden table + wall lantern).
+## 7. OUTER FOREST APPROACH & ROAD CORRIDOR (SHEET LD-104)
+# Coordinates locked to LD-101 Origin (0,0,0) = Central Market Well
+# West Gatehouse Face = x: -160.0m | East Exit Gate Face = x: +160.0m
+
+### A. WEST FOREST APPROACH ROAD (0:00 OPENING DRIVE: x = -560m to -160m)
+- **Length & Path (`400m` total):** Gentle S-curve winding from `(-560, 0, +18)` over a subtle **`+3.5m` forest ridge crest** near `x = -380m` before straightening smoothly into the West Gatehouse at `(-160, 0, 0)`.
+- **Road Civil Profile (`5.5m` wide):**
+  - Cambered wet dirt + sunken broken cobble crown (`+0.12m` center rise).
+  - **Twin `1.6m` wagon ruts** filled with flat-normal rainwater puddles (`roughness = 0.05`, neutral normal `(128,128,255)`) reflecting the pale sky and Kaze's headlight.
+  - Flanking `0.75m` shallow grassy drainage ditches, mossy limestone boulders, and low fern/brush clusters along shoulders.
+- **Dense Highland Pine Corridor (`x = -560m to -185m`):**
+  - **3-Depth Instanced Forest Wall (`InstancedMesh`):**
+    1. *Roadside edge (`±6m to ±12m` from centerline):* Tall `10m–14m` conifers overhanging to form a moody `12m` overhead canopy frame (keep `6.5m` clear vertical corridor directly over the road so cameras never clip branches).
+    2. *Mid forest (`±12m to ±45m`):* Dense staggered pines (`7.5m–13m`) blocking the horizon left and right.
+    3. *Understory:* Ferns, mossy boulders, fallen timber logs, and 4 weathered stone milestones (`1.1m` tall) spaced every `100m` (`x = -500, -400, -300, -200`).
+  - **Low Ground Mist:** Soft drifting mist ribbons hovering `0.5m–2.5m` above the forest floor (`userData.excludeFromGlbExport = true`).
+- **The Big Reveal (`25m` Tree-Free Wall Apron: `x = -185m to -160m`):**
+  - Forest ends **abruptly** at `x = -185m` into barren flat scrub grass so Pino and Kaze burst out of the trees straight into the looming `30.0m` weathered stone wall and `36.0m` watchtowers (with the `45°` inward spikes still completely hidden on the inner wall ledge).
+- **South Cliff Trail Fork (`x = -205m`):**
+  - Narrow `2.8m` dirt-and-root branch splitting off southward (`+Z`) right before the forest edge, hugging the outer fortress wall toward the `45m` South River Canyon Gorge and Brass Horn Rig.
+
+### B. EAST SUNSET EXIT ROAD (1:56 ENDING SHOT: x = +160m to +960m)
+- **Dead-Straight `800m` Corridor (`5.5m` wide):** Runs straight out of the East Exit Gate tunnel across flat barren highland scrubland (`y = 0.0m`).
+- **Strict Sightline Rule:** **ZERO trees within `±60m`** of the road centerline (distant pines allowed only outside `±65m`), guaranteeing a completely clean static silhouette looking back at the shrinking walled city under the `8°` sunset rim light.

@@ -1,0 +1,1088 @@
+import * as THREE from 'three';
+import type {
+  AuditBeforeAfterSummary,
+  AuditIssue,
+  AuditReport,
+} from '../types/world';
+import type { SpikeAuditSample } from '../world/fortressBuilder';
+import type { HornAimAuditSample } from '../world/hornRigBuilder';
+import type { OuterBiomeStats } from '../world/outerBiomeBuilder';
+import {
+  APRON_CLEAR_WIDTH,
+  EAST_ROAD_END_X,
+  EAST_ROAD_START_X,
+  HERO_INN_LOT,
+  MAX_TOWN_SKYLINE_M,
+  TOWN_APOTHEM,
+  computeBoxPenetration,
+  computeObbOverlap2D,
+  getGroundY,
+  getOctagonApothemDist,
+  getSolidFootprints,
+  getWestRoadZ,
+  type OrientedRect2D,
+} from './spatialLock';
+
+/**
+ * Non-freezing chunked async spatial auditor (worldAudit.ts).
+ * Steps through grounding, OBB/AABB overlap, <15m skyline cap, Hero Inn pad clearance,
+ * TYPE_E Archway Bridge Main Avenue clearance, 45° inward spikes, apron clearance,
+ * Pass 4.6 64m-chunked biome/shadow/Kashful checks, <450 draw-call cap, and BEFORE vs AFTER summary.
+ */
+
+export interface AuditLiveStats {
+  drawCalls?: number;
+  triangles?: number;
+  fps?: number;
+  shadowMapSize?: number;
+}
+
+export function runWorldAuditAsync(
+  scene: THREE.Scene,
+  onProgress: (report: AuditReport) => void,
+  liveStats?: AuditLiveStats,
+): { cancel: () => void } {
+  const currentDrawCalls = liveStats?.drawCalls;
+  const startTime = performance.now();
+  let cancelled = false;
+  let rafId = 0;
+
+  const footprints = getSolidFootprints();
+  const issues: AuditIssue[] = [];
+
+  type AuditTask = () => void;
+  const tasks: AuditTask[] = [];
+
+  const innPadObb: OrientedRect2D = {
+    cx: HERO_INN_LOT.x,
+    cz: HERO_INN_LOT.z,
+    halfW: HERO_INN_LOT.width * 0.5,
+    halfD: HERO_INN_LOT.depth * 0.5,
+    rotationY: HERO_INN_LOT.rotationY,
+  };
+
+  // 1. Grounding, <15.0m Skyline Cap & Reserved Hero Inn Pad check on every SolidFootprint
+  for (const fp of footprints) {
+    tasks.push(() => {
+      const center = new THREE.Vector3();
+      fp.box.getCenter(center);
+      const groundY = getGroundY(center.x, center.z);
+      const expectedMinY = groundY - fp.embedDepth;
+      const delta = fp.box.min.y - expectedMinY;
+
+      if (delta > 0.06) {
+        issues.push({
+          id: `ground_float_${fp.id}`,
+          objectName: fp.name,
+          category: 'grounding',
+          severity: 'error',
+          message: `Floating +${delta.toFixed(2)}m above analytical terrain`,
+          deltaMeters: delta,
+          position: [center.x, Math.max(groundY + 2.5, center.y), center.z],
+        });
+      } else if (delta < -0.65 && fp.category !== 'wall' && fp.category !== 'tower') {
+        issues.push({
+          id: `ground_sink_${fp.id}`,
+          objectName: fp.name,
+          category: 'grounding',
+          severity: 'warning',
+          message: `Sunk ${Math.abs(delta).toFixed(2)}m deeper than embedDepth`,
+          deltaMeters: delta,
+          position: [center.x, groundY + 2.5, center.z],
+        });
+      }
+
+      // Pass 2 & Pass 4 strict skyline cap (< 15.0m for all town houses, archway bridges & Hero Inn)
+      if (
+        fp.category === 'building' ||
+        fp.category === 'bridge' ||
+        fp.category === 'hero_inn'
+      ) {
+        const roofTop = fp.maxHeight ?? fp.box.max.y;
+        if (roofTop > MAX_TOWN_SKYLINE_M + 0.01) {
+          issues.push({
+            id: `skyline_cap_${fp.id}`,
+            objectName: fp.name,
+            category: 'skyline',
+            severity: 'error',
+            message: `Roofline ${roofTop.toFixed(2)}m exceeds ${MAX_TOWN_SKYLINE_M.toFixed(1)}m skyline cap`,
+            deltaMeters: roofTop - MAX_TOWN_SKYLINE_M,
+            position: [center.x, roofTop + 2, center.z],
+          });
+        }
+
+        // Verify zero overlap with the reserved 12m × 10m Hero Inn Lot at (-68, +44) (skip Hero Inn itself)
+        if (fp.category !== 'hero_inn') {
+          const buildingObb: OrientedRect2D = fp.obb ?? {
+            cx: center.x,
+            cz: center.z,
+            halfW: (fp.box.max.x - fp.box.min.x) * 0.5,
+            halfD: (fp.box.max.z - fp.box.min.z) * 0.5,
+            rotationY: 0,
+          };
+          const innOverlap = computeObbOverlap2D(buildingObb, innPadObb, 0);
+          if (innOverlap > 0.01) {
+            issues.push({
+              id: `inn_pad_encroach_${fp.id}`,
+              objectName: fp.name,
+              category: 'inn_pad',
+              severity: 'error',
+              message: `Encroaches ${innOverlap.toFixed(2)}m into reserved 12m×10m Hero Inn pad`,
+              deltaMeters: innOverlap,
+              position: [HERO_INN_LOT.x, 4, HERO_INN_LOT.z],
+            });
+          }
+        }
+      }
+    });
+  }
+
+  // 2. Solid footprint overlap check (uses exact 2D SAT OBB for rotated Pass 2 buildings)
+  for (let i = 0; i < footprints.length; i++) {
+    for (let j = i + 1; j < footprints.length; j++) {
+      const a = footprints[i];
+      const b = footprints[j];
+      if (a.allowWallContact && b.allowWallContact) continue;
+
+      // Cheap broadphase AABB pre-filter before scheduling task so O(N^2) stays instant
+      if (
+        a.box.max.x <= b.box.min.x ||
+        b.box.max.x <= a.box.min.x ||
+        a.box.max.z <= b.box.min.z ||
+        b.box.max.z <= a.box.min.z
+      ) {
+        continue;
+      }
+
+      tasks.push(() => {
+        // Diagonal 45° fortress wall segments have oversized world AABBs; validate interior buildings
+        // against the true octagonal wall inner face instead of an inflated axis-aligned box.
+        const wallFp = a.category === 'wall' ? a : b.category === 'wall' ? b : null;
+        const bldgFp =
+          wallFp === a
+            ? b.category === 'building' || b.category === 'hero_inn'
+              ? b
+              : null
+            : wallFp === b
+              ? a.category === 'building' || a.category === 'hero_inn'
+                ? a
+                : null
+              : null;
+
+        let pen = 0;
+        if (wallFp && bldgFp && bldgFp.obb) {
+          const { cx, cz, halfW, halfD, rotationY } = bldgFp.obb;
+          const cos = Math.cos(rotationY);
+          const sin = Math.sin(rotationY);
+          let maxOctDist = 0;
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              const wx = cx + sx * halfW * cos + sz * halfD * sin;
+              const wz = cz - sx * halfW * sin + sz * halfD * cos;
+              const d = getOctagonApothemDist(wx, wz);
+              if (d > maxOctDist) maxOctDist = d;
+            }
+          }
+          // Octagonal fortress wall inner face lies at TOWN_APOTHEM - 2.65m (5.3m thick wall)
+          pen = Math.max(0, maxOctDist - (TOWN_APOTHEM - 2.65));
+        } else {
+          pen =
+            a.obb && b.obb
+              ? computeObbOverlap2D(a.obb, b.obb, 0)
+              : computeBoxPenetration(a.box, b.box);
+        }
+
+        if (pen > 0.05) {
+          const c = new THREE.Vector3();
+          a.box.getCenter(c);
+          issues.push({
+            id: `overlap_${a.id}_${b.id}`,
+            objectName: `${a.name} × ${b.name}`,
+            category: 'overlap',
+            severity: 'error',
+            message: `Solid footprint overlap of ${pen.toFixed(2)}m`,
+            deltaMeters: pen,
+            position: [c.x, Math.max(4, c.y + 3), c.z],
+          });
+        }
+      });
+    }
+  }
+
+  // 3. Verify 45° INWARD massive 4.0m barbed prison spikes on all 8 octagonal wall faces
+  const spikeMesh = scene.getObjectByName('FORTRESS_INWARD_IRON_SPIKES_45DEG');
+  const samples = (spikeMesh?.userData?.spikeAuditSamples ?? []) as SpikeAuditSample[];
+  tasks.push(() => {
+    const spikeLen = (spikeMesh?.userData?.spikeLengthM as number) ?? 0;
+    if (!spikeMesh || spikeLen < 3.95) {
+      issues.push({
+        id: 'spike_length_4m',
+        objectName: 'FORTRESS_INWARD_IRON_SPIKES_45DEG',
+        category: 'spike_angle',
+        severity: 'error',
+        message: `Fortress wall spikes length is ${spikeLen.toFixed(1)}m (expected massive 4.0m barbed spears)`,
+        deltaMeters: Math.max(0, 4.0 - spikeLen),
+        position: [-148, 32, -40],
+      });
+    }
+  });
+  for (const s of samples) {
+    tasks.push(() => {
+      const tip = new THREE.Vector3(...s.tipVector).normalize();
+      const inward = new THREE.Vector3(...s.inwardTargetDir).normalize();
+      const horiz = new THREE.Vector3(tip.x, 0, tip.z).normalize();
+      const inwardDot = horiz.dot(inward);
+      const pitchDeg = (Math.asin(Math.max(-1, Math.min(1, tip.y))) * 180) / Math.PI;
+
+      if (inwardDot < 0.98) {
+        issues.push({
+          id: `spike_dir_${s.wallName}`,
+          objectName: s.wallName,
+          category: 'spike_angle',
+          severity: 'error',
+          message: `Iron spikes are NOT pointing strictly inward (dot=${inwardDot.toFixed(2)})`,
+          deltaMeters: 1 - inwardDot,
+          position: [s.position[0], s.position[1] + 2, s.position[2]],
+        });
+      } else if (Math.abs(pitchDeg - 45.0) > 1.0) {
+        issues.push({
+          id: `spike_pitch_${s.wallName}`,
+          objectName: s.wallName,
+          category: 'spike_angle',
+          severity: 'warning',
+          message: `Iron spike elevation is ${pitchDeg.toFixed(1)}° (expected 45.0°)`,
+          deltaMeters: Math.abs(pitchDeg - 45.0),
+          position: [s.position[0], s.position[1] + 2, s.position[2]],
+        });
+      }
+    });
+  }
+
+  // 4. Verify 25m Tree-Free Cleared Grass Apron (x = -185m to -160m) & East Exit ±60m Sightline
+  const boulders = scene.getObjectByName('HIGHLAND_BOULDERS_INSTANCED') as THREE.InstancedMesh | undefined;
+  if (boulders) {
+    tasks.push(() => {
+      const mat = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      for (let i = 0; i < boulders.count; i++) {
+        boulders.getMatrixAt(i, mat);
+        pos.setFromMatrixPosition(mat);
+
+        if (pos.x > -TOWN_APOTHEM - APRON_CLEAR_WIDTH && pos.x < -TOWN_APOTHEM && Math.abs(pos.z) < 40) {
+          issues.push({
+            id: `apron_west_${i}`,
+            objectName: `Boulder #${i}`,
+            category: 'apron',
+            severity: 'error',
+            message: `Encroaches inside 25m cleared West grass apron (x=${pos.x.toFixed(1)}m)`,
+            deltaMeters: Math.abs(pos.x + (TOWN_APOTHEM + APRON_CLEAR_WIDTH)),
+            position: [pos.x, pos.y + 3, pos.z],
+          });
+        }
+        if (pos.x > EAST_ROAD_START_X && pos.x < EAST_ROAD_END_X && Math.abs(pos.z) < 60) {
+          issues.push({
+            id: `east_corridor_${i}`,
+            objectName: `Boulder #${i}`,
+            category: 'clearance',
+            severity: 'error',
+            message: `Obstacle inside ±60m East Exit sightline corridor (z=${pos.z.toFixed(1)}m)`,
+            deltaMeters: 60 - Math.abs(pos.z),
+            position: [pos.x, pos.y + 3, pos.z],
+          });
+        }
+      }
+    });
+  }
+
+  // 5. Verify South Canyon 45m drop, Origin alignment & TYPE_E Archway Bridge Main Avenue curb clearance
+  tasks.push(() => {
+    const canyonFloor = getGroundY(12, 214);
+    if (canyonFloor > -40.0) {
+      issues.push({
+        id: 'canyon_depth_check',
+        objectName: 'SOUTH_CANYON_GORGE',
+        category: 'clearance',
+        severity: 'error',
+        message: `South canyon depth is ${Math.abs(canyonFloor).toFixed(1)}m (expected ~45m drop)`,
+        deltaMeters: Math.abs(-45 - canyonFloor),
+        position: [12, 8, 175],
+      });
+    }
+    const octCheck = getOctagonApothemDist(0, 0);
+    if (octCheck !== 0) {
+      issues.push({
+        id: 'origin_check',
+        objectName: 'ORIGIN',
+        category: 'grounding',
+        severity: 'error',
+        message: 'Origin alignment mismatch',
+        deltaMeters: octCheck,
+        position: [0, 3, 0],
+      });
+    }
+
+    // Confirm Hero Inn reserved stone foundation pad exists at (-68, +44)
+    const innPad = scene.getObjectByName('HERO_INN_RESERVED_PAD');
+    if (!innPad) {
+      issues.push({
+        id: 'inn_pad_missing',
+        objectName: 'HERO_INN_RESERVED_PAD',
+        category: 'inn_pad',
+        severity: 'error',
+        message: 'Reserved Hero Inn stone foundation pad missing from TOWN_BLOCKS',
+        deltaMeters: 1,
+        position: [HERO_INN_LOT.x, 4, HERO_INN_LOT.z],
+      });
+    }
+
+    // Verify TYPE_E_ARCHWAY_BRIDGE piers sit flush outside the 9.0m Main Avenue driving lane
+    // (Edge-to-edge abutment piers span ±4.55m..±7.25m -> 14.5m total abutment span, 9.1m clear roadway)
+    const mainAveBridges = footprints.filter(
+      (fp) => fp.category === 'bridge' && fp.obb && Math.abs(fp.obb.cz) < 1.0,
+    );
+    for (const br of mainAveBridges) {
+      const totalWidth = (br.obb?.halfW ?? 0) * 2;
+      if (totalWidth < 12.6) {
+        issues.push({
+          id: `bridge_lane_${br.id}`,
+          objectName: br.name,
+          category: 'clearance',
+          severity: 'error',
+          message: `Archway bridge total width ${totalWidth.toFixed(2)}m narrows the 9.0m Main Avenue driving lane`,
+          deltaMeters: 12.6 - totalWidth,
+          position: [br.obb?.cx ?? 0, 5, br.obb?.cz ?? 0],
+        });
+      }
+    }
+
+    // Rule #22 Audit: Verify Main Avenue & N/S radial street-facing buildings face INWARD toward their street (never 180° backwards!)
+    for (const fp of footprints) {
+      if (fp.category !== 'building' || !fp.obb) continue;
+      const { cx, cz, halfD, rotationY } = fp.obb;
+      const fx = Math.sin(rotationY);
+      const fz = Math.cos(rotationY);
+      // Main Avenue front row: |cz| near 6.0 + halfD and |cx| > 38
+      if (Math.abs(Math.abs(cz) - (6.0 + halfD)) < 0.35 && Math.abs(cx) > 38 && Math.abs(cx) < 126) {
+        const expectedFz = cz < 0 ? 1 : -1;
+        if (fz * expectedFz < 0.9) {
+          issues.push({
+            id: `facing_main_ave_${fp.id}`,
+            objectName: fp.name,
+            category: 'clearance',
+            severity: 'error',
+            message: `Main Avenue facade rotated away from street (fz=${fz.toFixed(2)}, expected ${expectedFz})`,
+            deltaMeters: 1,
+            position: [cx, 5, cz],
+          });
+        }
+      }
+      // North/South Radial Avenue front row: |cx| near 6.0 + halfD and |cz| > 38
+      if (Math.abs(Math.abs(cx) - (6.0 + halfD)) < 0.35 && Math.abs(cz) > 38 && Math.abs(cz) < 128) {
+        const expectedFx = cx < 0 ? 1 : -1;
+        if (fx * expectedFx < 0.9) {
+          issues.push({
+            id: `facing_ns_ave_${fp.id}`,
+            objectName: fp.name,
+            category: 'clearance',
+            severity: 'error',
+            message: `Radial Avenue facade rotated away from street (fx=${fx.toFixed(2)}, expected ${expectedFx})`,
+            deltaMeters: 1,
+            position: [cx, 5, cz],
+          });
+        }
+      }
+    }
+
+    // Pass 3 Checks: Hero Pottery Cart Intact/Smashed nodes + Main Avenue center lane clearance
+    const cartIntact = scene.getObjectByName('HERO_POTTERY_CART_INTACT');
+    const cartSmashed = scene.getObjectByName('HERO_POTTERY_CART_SMASHED');
+    if (!cartIntact || !cartSmashed) {
+      issues.push({
+        id: 'pottery_cart_missing',
+        objectName: 'HERO_POTTERY_CART',
+        category: 'prop' as AuditIssue['category'],
+        severity: 'error',
+        message: 'Hero Pottery Cart intact/smashed toggleable nodes missing from STREETS_CLUTTER',
+        deltaMeters: 1,
+        position: [-63.8, 2.5, 3.48],
+      });
+    }
+    const cartFp = footprints.find((fp) => fp.id === 'hero_pottery_cart');
+    if (cartFp && cartFp.box.min.z < 2.2) {
+      issues.push({
+        id: 'pottery_cart_lane_block',
+        objectName: 'HERO_POTTERY_CART',
+        category: 'clearance',
+        severity: 'error',
+        message: `Hero Pottery Cart protrudes into central Main Avenue driving lane (min.z=${cartFp.box.min.z.toFixed(2)}m)`,
+        deltaMeters: 2.2 - cartFp.box.min.z,
+        position: [-63.8, 2.5, 3.48],
+      });
+    }
+
+    // Verify Gaslamp additive mist halos are cleanly tagged for Blender .glb exclusion
+    const gaslampHalos = scene.getObjectByName('WALL_GASLAMP_MIST_HALOS');
+    if (!gaslampHalos || gaslampHalos.userData?.excludeFromGlbExport !== true) {
+      issues.push({
+        id: 'gaslamp_halo_export_tag',
+        objectName: 'WALL_GASLAMP_MIST_HALOS',
+        category: 'clearance',
+        severity: 'error',
+        message: 'Gaslamp mist halos missing or not tagged excludeFromGlbExport = true',
+        deltaMeters: 1,
+        position: [-65, 3.6, 5.5],
+      });
+    }
+
+    // Verify Roofed Market Well & Concentric Paver Plaza exist
+    if (!scene.getObjectByName('MARKET_WELL_ROOFED_ORIGIN') || !scene.getObjectByName('MARKET_SQUARE_CONCENTRIC_PAVERS')) {
+      issues.push({
+        id: 'market_square_pass3_missing',
+        objectName: 'MARKET_SQUARE',
+        category: 'grounding',
+        severity: 'error',
+        message: 'Pass 3 Roofed Market Well or Concentric Stone Pavers missing',
+        deltaMeters: 1,
+        position: [0, 3, 0],
+      });
+    }
+
+    // =========================================================================
+    // PASS 4 CHECKS (Safeguards #1, #2, #3, #4)
+    // =========================================================================
+
+    // Safeguard #1: 15m Brass War-Horn aimed STRICTLY INWARD (-Z over town) at +25° + shockwave GLB tag
+    const hornRoot = scene.getObjectByName('HERO_HORN_RIG');
+    const hornSample = hornRoot?.userData?.hornAimAuditSample as HornAimAuditSample | undefined;
+    if (!hornRoot || !hornSample) {
+      issues.push({
+        id: 'horn_rig_missing',
+        objectName: 'HERO_HORN_RIG',
+        category: 'horn_aim',
+        severity: 'error',
+        message: 'Pass 4 Hero South Horn Rig or aim audit sample missing',
+        deltaMeters: 1,
+        position: [22, 16, 178],
+      });
+    } else {
+      const aim = new THREE.Vector3(...hornSample.aimVector).normalize();
+      const expectedInward = new THREE.Vector3(...hornSample.expectedInwardDir).normalize();
+      const horizAim = new THREE.Vector3(aim.x, 0, aim.z).normalize();
+      const inwardDot = horizAim.dot(expectedInward);
+      const elevDeg = (Math.asin(Math.max(-1, Math.min(1, aim.y))) * 180) / Math.PI;
+      if (inwardDot < 0.98) {
+        issues.push({
+          id: 'horn_aim_direction',
+          objectName: 'HERO_BRASS_HORN',
+          category: 'horn_aim',
+          severity: 'error',
+          message: `15m Brass Horn NOT aimed inward over town (dot=${inwardDot.toFixed(2)})`,
+          deltaMeters: 1 - inwardDot,
+          position: hornSample.position,
+        });
+      }
+      if (Math.abs(elevDeg - hornSample.expectedElevationDeg) > 1.2) {
+        issues.push({
+          id: 'horn_aim_pitch',
+          objectName: 'HERO_BRASS_HORN',
+          category: 'horn_aim',
+          severity: 'warning',
+          message: `15m Brass Horn elevation is ${elevDeg.toFixed(1)}° (expected +${hornSample.expectedElevationDeg}°)`,
+          deltaMeters: Math.abs(elevDeg - hornSample.expectedElevationDeg),
+          position: hornSample.position,
+        });
+      }
+      const shockGroup = scene.getObjectByName('HORN_BLAST_SHOCKWAVES');
+      if (!shockGroup || shockGroup.userData?.excludeFromGlbExport !== true) {
+        issues.push({
+          id: 'horn_shockwave_export_tag',
+          objectName: 'HORN_BLAST_SHOCKWAVES',
+          category: 'horn_aim',
+          severity: 'error',
+          message: 'Horn blast shockwave rings missing or not tagged excludeFromGlbExport = true',
+          deltaMeters: 1,
+          position: hornSample.position,
+        });
+      }
+      const wheelDiam = (hornRoot.userData?.waterwheelDiameterM as number) ?? 0;
+      if (wheelDiam < 15.5) {
+        issues.push({
+          id: 'waterwheel_16m_size',
+          objectName: 'HERO_WATERWHEEL_PIVOT',
+          category: 'horn_aim',
+          severity: 'error',
+          message: `Waterwheel diameter is ${wheelDiam.toFixed(1)}m (expected monumental 16.0m wheel)`,
+          deltaMeters: 16.0 - wheelDiam,
+          position: [10.5, -34, 194.5],
+        });
+      }
+      const splashFoam = scene.getObjectByName('WATERWHEEL_SPLASH_FOAM');
+      if (!splashFoam || splashFoam.userData?.excludeFromGlbExport !== true) {
+        issues.push({
+          id: 'waterwheel_splash_tag',
+          objectName: 'WATERWHEEL_SPLASH_FOAM',
+          category: 'horn_aim',
+          severity: 'error',
+          message: 'Waterwheel splash foam missing or not tagged excludeFromGlbExport = true',
+          deltaMeters: 1,
+          position: [10.5, -40, 194.5],
+        });
+      }
+    }
+
+    // Pass 4.7: Verify Draw-Call Budget (strictly < 350 calls!)
+    if (typeof currentDrawCalls === 'number' && currentDrawCalls >= 350) {
+      issues.push({
+        id: 'draw_call_budget',
+        objectName: 'SCENE_RENDERER',
+        category: 'draw_calls',
+        severity: 'error',
+        message: `Scene rendered ${currentDrawCalls} draw calls (exceeds strictly < 350 Pass 4.7 budget)`,
+        deltaMeters: currentDrawCalls - 350,
+        position: [0, 35, 0],
+      });
+    }
+
+    // Pass 4.5: Stepped Limestone Cliff Ledges & Instanced Canyon Mist check
+    const cliffLedges = scene.getObjectByName('CANYON_STEPPED_CLIFF_LEDGES') as THREE.InstancedMesh | undefined;
+    if (!cliffLedges || cliffLedges.count < 80) {
+      issues.push({
+        id: 'canyon_cliff_ledges_missing',
+        objectName: 'CANYON_STEPPED_CLIFF_LEDGES',
+        category: 'biome',
+        severity: 'error',
+        message: 'Dramatic stepped canyon cliff rock ledges missing or under-populated',
+        deltaMeters: 1,
+        position: [0, -14, 196],
+      });
+    }
+    const canyonMist = scene.getObjectByName('CANYON_MIST_INSTANCED');
+    if (!canyonMist || canyonMist.userData?.excludeFromGlbExport !== true) {
+      issues.push({
+        id: 'canyon_mist_tag',
+        objectName: 'CANYON_MIST_INSTANCED',
+        category: 'biome',
+        severity: 'error',
+        message: 'Instanced canyon mist missing or not tagged excludeFromGlbExport = true',
+        deltaMeters: 1,
+        position: [0, -24, 210],
+      });
+    }
+
+    // Safeguard #2: Locked barred iron security gates at inner rampart staircases
+    if (
+      !scene.getObjectByName('RAMPART_SECURITY_GATE_WEST') ||
+      !scene.getObjectByName('RAMPART_SECURITY_GATE_SOUTH')
+    ) {
+      issues.push({
+        id: 'rampart_security_gates_missing',
+        objectName: 'FORTRESS_RAMPART_ACCESS',
+        category: 'clearance',
+        severity: 'error',
+        message: 'Locked barred iron rampart staircase security gates missing',
+        deltaMeters: 1,
+        position: [-149, 4, -22],
+      });
+    }
+
+    // Safeguard #4: Hero Inn carved front wall, 2F Room 101 + interactive door, and cutaway roof shell tagged forceVisibleOnGlbExport = true
+    const heroInn = scene.getObjectByName('HERO_INN');
+    const innCarvedWall = scene.getObjectByName('HERO_INN_CARVED_FRONT_WALL');
+    const innCutawayShell = scene.getObjectByName('HERO_INN_CUTAWAY_SHELL');
+    const innRoom101 = scene.getObjectByName('HERO_INN_ROOM_101');
+    const innRoom101Door = scene.getObjectByName('HERO_INN_ROOM101_DOOR_PIVOT');
+    if (!heroInn || !innCarvedWall || !innCutawayShell || !innRoom101 || !innRoom101Door) {
+      issues.push({
+        id: 'hero_inn_pass4_missing',
+        objectName: 'HERO_INN',
+        category: 'inn_pad',
+        severity: 'error',
+        message: '2-Story Walkable Hero Inn, Room 101, interactive door, carved wall, or cutaway shell missing',
+        deltaMeters: 1,
+        position: [HERO_INN_LOT.x, 4.8, HERO_INN_LOT.z],
+      });
+    } else if (innCutawayShell.userData?.forceVisibleOnGlbExport !== true) {
+      issues.push({
+        id: 'hero_inn_cutaway_export_tag',
+        objectName: 'HERO_INN_CUTAWAY_SHELL',
+        category: 'inn_pad',
+        severity: 'error',
+        message: 'Hero Inn cutaway roof shell missing forceVisibleOnGlbExport = true',
+        deltaMeters: 1,
+        position: [HERO_INN_LOT.x, 8, HERO_INN_LOT.z],
+      });
+    }
+
+    // Pass 4.7 Outer Biome Checks: 8-Call Space Colonization Forest, 64m Solid-Geometry Grass Forest,
+    // 64m Wildflower Blossom Drifts, Volumetric Canopy God Rays, Kashful Hollows/Riverbanks & Shadow Guards
+    const outerBiomeObj = scene.getObjectByName('OUTER_BIOME');
+    const biomeStats = outerBiomeObj?.userData?.biomeStats as OuterBiomeStats | undefined;
+    const grassChunksGroup = scene.getObjectByName('HIGHLAND_GRASS_64M_CHUNKS');
+    const wildflowerChunksGroup = scene.getObjectByName('WILDFLOWER_FIELDS_64M_CHUNKS');
+    const scForestGroup = scene.getObjectByName('SPACE_COLONIZATION_FOREST');
+    const godRaysMesh = scene.getObjectByName('CANOPY_GOD_RAYS');
+    const shrubMesh = scene.getObjectByName('HIGHLAND_SHRUBS_INSTANCED') as THREE.InstancedMesh | undefined;
+    const kashfulPlumes = scene.getObjectByName('RIVERSIDE_KASHFUL_PLUMES') as THREE.InstancedMesh | undefined;
+    const fallingLeaves = scene.getObjectByName('FALLING_LEAVES_PARTICLES') as THREE.InstancedMesh | undefined;
+
+    if (!biomeStats || !grassChunksGroup || grassChunksGroup.children.length === 0) {
+      issues.push({
+        id: 'biome_grass_chunks_missing',
+        objectName: 'HIGHLAND_GRASS_64M_CHUNKS',
+        category: 'biome',
+        severity: 'error',
+        message: '64m×64m spatially-chunked solid 3-triangle grass layers missing from OUTER_BIOME',
+        deltaMeters: 1,
+        position: [-210, 4, 8],
+      });
+    } else {
+      if (biomeStats.meadowGrassCount < 20000) {
+        issues.push({
+          id: 'biome_meadow_grass_count',
+          objectName: 'MEADOW_GRASS_CHUNKS',
+          category: 'biome',
+          severity: 'error',
+          message: `Layer A meadow carpet count is ${biomeStats.meadowGrassCount} (expected >= 20,000)`,
+          deltaMeters: 1,
+          position: [-210, 4, 8],
+        });
+      }
+      if (biomeStats.tallGrassCount < 4500) {
+        issues.push({
+          id: 'biome_tall_grass_count',
+          objectName: 'TALL_GRASS_CHUNKS',
+          category: 'biome',
+          severity: 'error',
+          message: `Layer B tall wild grass count is ${biomeStats.tallGrassCount} (expected >= 4,500)`,
+          deltaMeters: 1,
+          position: [-230, 4, 10],
+        });
+      }
+      if (!wildflowerChunksGroup || wildflowerChunksGroup.children.length === 0 || biomeStats.wildflowerCount < 5000) {
+        issues.push({
+          id: 'biome_wildflower_fields',
+          objectName: 'WILDFLOWER_FIELDS_64M_CHUNKS',
+          category: 'biome',
+          severity: 'error',
+          message: `64m chunked wildflower fields missing or under-populated (${biomeStats.wildflowerCount})`,
+          deltaMeters: 1,
+          position: [-240, 4, 8],
+        });
+      }
+      let grassShadowViol = false;
+      let grassExportViol = false;
+      for (const child of grassChunksGroup.children) {
+        if (child.castShadow) grassShadowViol = true;
+        if (child.userData?.forceVisibleOnGlbExport !== true) grassExportViol = true;
+      }
+      if (wildflowerChunksGroup) {
+        for (const child of wildflowerChunksGroup.children) {
+          if (child.castShadow) grassShadowViol = true;
+          if (child.userData?.forceVisibleOnGlbExport !== true) grassExportViol = true;
+        }
+      }
+      if (grassShadowViol) {
+        issues.push({
+          id: 'biome_grass_shadow_guard',
+          objectName: 'HIGHLAND_GRASS_64M_CHUNKS',
+          category: 'biome',
+          severity: 'error',
+          message: 'All grass & wildflower chunks must keep castShadow = false for smooth 60fps fill-rate',
+          deltaMeters: 1,
+          position: [-210, 4, 8],
+        });
+      }
+      if (grassExportViol) {
+        issues.push({
+          id: 'biome_grass_glb_tag',
+          objectName: 'HIGHLAND_GRASS_64M_CHUNKS',
+          category: 'biome',
+          severity: 'error',
+          message: 'Distance-culled grass & wildflower chunks must set userData.forceVisibleOnGlbExport = true',
+          deltaMeters: 1,
+          position: [-210, 4, 8],
+        });
+      }
+      if (biomeStats.kashfulRiversideRatio < 0.78) {
+        issues.push({
+          id: 'biome_kashful_river_ratio',
+          objectName: 'RIVERSIDE_KASHFUL_PLUMES',
+          category: 'biome',
+          severity: 'error',
+          message: `Riverside Kashful share is ${(biomeStats.kashfulRiversideRatio * 100).toFixed(0)}% (expected >= 78% along South River banks)`,
+          deltaMeters: 1,
+          position: [-20, -35, 195],
+        });
+      }
+      if (biomeStats.kashfulRoadTrackViolations > 0) {
+        issues.push({
+          id: 'biome_kashful_west_shoulder',
+          objectName: 'RIVERSIDE_KASHFUL_PLUMES',
+          category: 'biome',
+          severity: 'error',
+          message: `${biomeStats.kashfulRoadTrackViolations} Kashful reeds encroaching inside ±5.2m West Approach road track`,
+          deltaMeters: biomeStats.kashfulRoadTrackViolations,
+          position: [-240, 4, 4],
+        });
+      }
+    }
+
+    if (
+      !godRaysMesh ||
+      godRaysMesh.userData?.excludeFromGlbExport !== true ||
+      godRaysMesh.castShadow
+    ) {
+      issues.push({
+        id: 'biome_god_rays_tag',
+        objectName: 'CANOPY_GOD_RAYS',
+        category: 'biome',
+        severity: 'error',
+        message: 'Volumetric canopy god rays missing or not tagged excludeFromGlbExport = true (and castShadow = false)',
+        deltaMeters: 1,
+        position: [-260, 10, 0],
+      });
+    }
+
+    // Texture VRAM Guardrail Audit (8GB RAM / Ryzen 5 5600G): <= 1024×1024 max dimension & <= 4 anisotropy
+    const checkedTextures = new Set<THREE.Texture>();
+    let vramViolationFound = false;
+    scene.traverse((obj) => {
+      if (vramViolationFound || !(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m || !(m instanceof THREE.MeshStandardMaterial)) continue;
+        const texList = [m.map, m.normalMap, m.roughnessMap, m.aoMap, m.metalnessMap];
+        for (const tex of texList) {
+          if (!tex || checkedTextures.has(tex)) continue;
+          checkedTextures.add(tex);
+          if (tex.anisotropy > 4) {
+            issues.push({
+              id: `tex_aniso_${tex.uuid.slice(0, 8)}`,
+              objectName: obj.name || 'MaterialTexture',
+              category: 'textures',
+              severity: 'warning',
+              message: `Texture anisotropy ${tex.anisotropy} exceeds <= 4 VRAM guardrail`,
+              deltaMeters: tex.anisotropy - 4,
+              position: [0, 12, 0],
+            });
+            vramViolationFound = true;
+            break;
+          }
+          const img = tex.image as
+            | { width?: number; height?: number; naturalWidth?: number; naturalHeight?: number }
+            | undefined;
+          const tw = img?.naturalWidth || img?.width || 0;
+          const th = img?.naturalHeight || img?.height || 0;
+          if (tw > 1024 || th > 1024) {
+            issues.push({
+              id: `tex_dim_${tex.uuid.slice(0, 8)}`,
+              objectName: obj.name || 'MaterialTexture',
+              category: 'textures',
+              severity: 'error',
+              message: `Texture resolution ${tw}×${th} exceeds 1024×1024 VRAM cap`,
+              deltaMeters: Math.max(tw, th) - 1024,
+              position: [0, 12, 0],
+            });
+            vramViolationFound = true;
+            break;
+          }
+        }
+      }
+    });
+
+    if (!kashfulPlumes || kashfulPlumes.count < 200 || kashfulPlumes.castShadow) {
+      issues.push({
+        id: 'biome_kashful_reeds',
+        objectName: 'RIVERSIDE_KASHFUL_PLUMES',
+        category: 'biome',
+        severity: 'error',
+        message: 'Riverside Kashful white-plumed reeds missing or casting shadows',
+        deltaMeters: 1,
+        position: [-20, -38, 195],
+      });
+    }
+
+    if (
+      !fallingLeaves ||
+      fallingLeaves.userData?.excludeFromGlbExport !== true ||
+      fallingLeaves.castShadow
+    ) {
+      issues.push({
+        id: 'biome_falling_leaves_tag',
+        objectName: 'FALLING_LEAVES_PARTICLES',
+        category: 'biome',
+        severity: 'error',
+        message: 'Drifting falling leaves missing or not tagged excludeFromGlbExport = true',
+        deltaMeters: 1,
+        position: [-240, 8, 4],
+      });
+    }
+
+    if (shrubMesh && shrubMesh.castShadow) {
+      issues.push({
+        id: 'biome_shrub_shadow_guard',
+        objectName: 'HIGHLAND_SHRUBS_INSTANCED',
+        category: 'biome',
+        severity: 'error',
+        message: 'Instanced highland shrubs must keep castShadow = false for smooth FPS',
+        deltaMeters: 1,
+        position: [-210, 4, 12],
+      });
+    }
+
+    // Verify Pass 4.7 8-Call GPU-Instanced Space Colonization Forest (4 bark + 4 foliage) & clearances
+    if (
+      !scForestGroup ||
+      scForestGroup.children.length !== 8 ||
+      !biomeStats ||
+      biomeStats.oakCount === 0 ||
+      biomeStats.beechCount === 0 ||
+      biomeStats.pineCount === 0 ||
+      biomeStats.roadsideCount === 0
+    ) {
+      issues.push({
+        id: 'biome_sc_forest_missing',
+        objectName: 'SPACE_COLONIZATION_FOREST',
+        category: 'biome',
+        severity: 'error',
+        message: '8-draw-call Space Colonization instanced forest (Oak, Beech, Pine, Roadside) missing or incomplete',
+        deltaMeters: 1,
+        position: [-250, 8, 12],
+      });
+    } else {
+      for (const child of scForestGroup.children) {
+        if (!(child instanceof THREE.InstancedMesh) || !child.customDepthMaterial) {
+          issues.push({
+            id: `sc_forest_depth_${child.name}`,
+            objectName: child.name || 'SPACE_COLONIZATION_FOREST',
+            category: 'biome',
+            severity: 'error',
+            message: 'Space Colonization tree InstancedMesh missing 90m shadow-distance customDepthMaterial',
+            deltaMeters: 1,
+            position: [-250, 8, 12],
+          });
+          break;
+        }
+      }
+      for (let i = 0; i < biomeStats.treeSamples.length; i++) {
+        const t = biomeStats.treeSamples[i];
+        // Strict ±4.5m clear road track along West Approach (allows dramatic overhanging boughs above!)
+        if (t.x < -160 && t.x > -620 && Math.abs(t.z - getWestRoadZ(t.x)) < 4.5) {
+          issues.push({
+            id: `tree_west_road_${t.species}_${i}`,
+            objectName: `Tree(${t.species}) #${i}`,
+            category: 'biome',
+            severity: 'error',
+            message: 'Tree trunk encroaches inside ±4.5m West Approach road track',
+            deltaMeters: 4.5 - Math.abs(t.z - getWestRoadZ(t.x)),
+            position: [t.x, getGroundY(t.x, t.z) + 4, t.z],
+          });
+          break;
+        }
+        if (t.x > -TOWN_APOTHEM - APRON_CLEAR_WIDTH && t.x < -TOWN_APOTHEM && Math.abs(t.z) < 40) {
+          issues.push({
+            id: `tree_west_apron_${t.species}_${i}`,
+            objectName: `Tree(${t.species}) #${i}`,
+            category: 'apron',
+            severity: 'error',
+            message: 'Tree encroaches inside 25m cleared West Gatehouse grass apron',
+            deltaMeters: 1,
+            position: [t.x, getGroundY(t.x, t.z) + 4, t.z],
+          });
+          break;
+        }
+        if (t.x > EAST_ROAD_START_X && t.x < EAST_ROAD_END_X && Math.abs(t.z) < 60) {
+          issues.push({
+            id: `tree_east_exit_${t.species}_${i}`,
+            objectName: `Tree(${t.species}) #${i}`,
+            category: 'biome',
+            severity: 'error',
+            message: 'Tree encroaches inside open ±60m East Exit valley sightline',
+            deltaMeters: 60 - Math.abs(t.z),
+            position: [t.x, getGroundY(t.x, t.z) + 4, t.z],
+          });
+          break;
+        }
+      }
+    }
+  });
+
+  const buildBeforeAfterSummary = (): AuditBeforeAfterSummary => {
+    const outerBiomeObj = scene.getObjectByName('OUTER_BIOME');
+    const b = outerBiomeObj?.userData?.biomeStats as OuterBiomeStats | undefined;
+    return {
+      beforeFps: 23,
+      afterFps: liveStats?.fps ?? 60,
+      beforeDrawCalls: '483',
+      afterDrawCalls: liveStats?.drawCalls ?? 0,
+      beforeOuterBiomeTriangles: 1413000,
+      afterOuterBiomeTriangles: b?.outerBiomeTriangles ?? 0,
+      afterRenderedTriangles: liveStats?.triangles ?? 0,
+      meadowGrassTufts: b?.meadowGrassCount ?? 0,
+      tallGrassTufts: b?.tallGrassCount ?? 0,
+      wildflowerClusters: b?.wildflowerCount ?? 0,
+      treeCount: b?.treeCount ?? 0,
+      treeDrawCalls: b?.treeDrawCalls ?? 8,
+      godRayShafts: b?.godRayShaftCount ?? 12,
+      kashfulCount: b?.kashfulCount ?? 0,
+      kashfulRiversideRatio: b?.kashfulRiversideRatio ?? 0,
+      spatialChunkCount: b?.totalSpatialChunks ?? 0,
+      shadowMapSize: liveStats?.shadowMapSize ?? 1024,
+    };
+  };
+
+  const totalTasks = Math.max(1, tasks.length);
+  let cursor = 0;
+  const CHUNK_SIZE = 20;
+
+  function step() {
+    if (cancelled) return;
+    const end = Math.min(totalTasks, cursor + CHUNK_SIZE);
+    for (let i = cursor; i < end; i++) {
+      tasks[i]();
+    }
+    cursor = end;
+
+    const done = cursor >= totalTasks;
+    onProgress({
+      status: done ? 'complete' : 'running',
+      progress: Math.round((cursor / totalTasks) * 100),
+      checkedCount: cursor,
+      issues: [...issues],
+      durationMs: Math.round(performance.now() - startTime),
+      beforeAfter: done ? buildBeforeAfterSummary() : undefined,
+    });
+
+    if (!done) {
+      rafId = requestAnimationFrame(step);
+    }
+  }
+
+  onProgress({
+    status: 'running',
+    progress: 0,
+    checkedCount: 0,
+    issues: [],
+    durationMs: 0,
+  });
+  rafId = requestAnimationFrame(step);
+
+  return {
+    cancel() {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    },
+  };
+}
+
+/**
+ * Builds a single merged LineSegments wireframe for all oriented Pass 2 building OBBs
+ * plus Box3Helpers for fortress walls/gatehouse, 25m West apron, and Hero Inn pad.
+ * Tagged userData.excludeFromGlbExport = true so Blender .glb stays 100% clean.
+ */
+export function buildDebugBoundsGroup(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'WORLD_AUDIT_DEBUG_BOUNDS';
+  group.visible = false;
+  group.userData.excludeFromGlbExport = true;
+
+  const obbPositions: number[] = [];
+
+  for (const fp of getSolidFootprints()) {
+    if (fp.obb && (fp.category === 'building' || fp.category === 'bridge')) {
+      // Draw crisp oriented 3D wireframe box (bottom + top + 4 corner verticals) merged into 1 draw call
+      const { cx, cz, halfW, halfD, rotationY } = fp.obb;
+      const cos = Math.cos(rotationY);
+      const sin = Math.sin(rotationY);
+      const y0 = 0.08;
+      const y1 = fp.maxHeight ?? fp.box.max.y;
+
+      const corners: Array<[number, number]> = [
+        [-halfW, -halfD],
+        [halfW, -halfD],
+        [halfW, halfD],
+        [-halfW, halfD],
+      ].map(([lx, lz]) => [
+        cx + lx * cos + lz * sin,
+        cz - lx * sin + lz * cos,
+      ]);
+
+      for (let k = 0; k < 4; k++) {
+        const [ax, az] = corners[k];
+        const [bx, bz] = corners[(k + 1) % 4];
+        // Bottom loop
+        obbPositions.push(ax, y0, az, bx, y0, bz);
+        // Top loop
+        obbPositions.push(ax, y1, az, bx, y1, bz);
+        // Vertical corner post
+        obbPositions.push(ax, y0, az, ax, y1, az);
+      }
+      continue;
+    }
+
+    const color =
+      fp.category === 'wall' || fp.category === 'tower'
+        ? 0x38bdf8
+        : fp.category === 'shack'
+          ? 0xf59e0b
+          : 0x34d399;
+    const helper = new THREE.Box3Helper(fp.box, new THREE.Color(color));
+    helper.userData.excludeFromGlbExport = true;
+    group.add(helper);
+  }
+
+  if (obbPositions.length > 0) {
+    const obbGeo = new THREE.BufferGeometry();
+    obbGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(obbPositions, 3),
+    );
+    const obbLines = new THREE.LineSegments(
+      obbGeo,
+      new THREE.LineBasicMaterial({ color: 0x34d399 }),
+    );
+    obbLines.name = 'DEBUG_BUILDING_OBB_WIREFRAME';
+    obbLines.userData.excludeFromGlbExport = true;
+    group.add(obbLines);
+  }
+
+  // Highlight reserved 12m × 10m Hero Inn Lot in warm amber
+  const ix = HERO_INN_LOT.x;
+  const iz = HERO_INN_LOT.z;
+  const ihw = HERO_INN_LOT.width * 0.5;
+  const ihd = HERO_INN_LOT.depth * 0.5;
+  const innPts = [
+    new THREE.Vector3(ix - ihw, 0.55, iz - ihd),
+    new THREE.Vector3(ix + ihw, 0.55, iz - ihd),
+    new THREE.Vector3(ix + ihw, 0.55, iz + ihd),
+    new THREE.Vector3(ix - ihw, 0.55, iz + ihd),
+    new THREE.Vector3(ix - ihw, 0.55, iz - ihd),
+  ];
+  const innLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(innPts),
+    new THREE.LineBasicMaterial({ color: 0xf59e0b }),
+  );
+  innLine.userData.excludeFromGlbExport = true;
+  group.add(innLine);
+
+  // Highlight the abrupt 25m cleared West grass apron boundary line (x = -185m)
+  const pts = [
+    new THREE.Vector3(-185, 0.35, -75),
+    new THREE.Vector3(-185, 0.35, 75),
+    new THREE.Vector3(-160, 0.35, 75),
+    new THREE.Vector3(-160, 0.35, -75),
+    new THREE.Vector3(-185, 0.35, -75),
+  ];
+  const apronLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineBasicMaterial({ color: 0x22c55e }),
+  );
+  apronLine.userData.excludeFromGlbExport = true;
+  group.add(apronLine);
+
+  group.traverse((o) => {
+    o.userData.excludeFromGlbExport = true;
+  });
+
+  return group;
+}

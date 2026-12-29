@@ -1,0 +1,8 @@
+{
+  "name": "Remix A Very Polite City",
+  "description": "Pass 1 open-world 3D environment studio and Blender look-dev bridge for A Very Polite City — seamless 1.6 km highland valley, 30m octagonal fortress wall, wet-puddle approach roads, and 45m river canyon.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
