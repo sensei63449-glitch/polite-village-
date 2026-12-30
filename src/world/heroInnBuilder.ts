@@ -35,6 +35,24 @@ export interface HeroInnBuildResult {
   dispose: () => void;
 }
 
+/**
+ * Exact Ground-Floor Room 101 doorway geometry contract:
+ * - Carved 1F partition opening: z ∈ [0.56, 2.09] = 1.53m
+ * - Two 0.09m timber jambs at [0.56..0.65] and [2.00..2.09] -> exact 1.35m clear width
+ * - 1.33m wide hinged door leaf pivoted at z = 0.66 -> [0.66..1.99] when closed (10mm reveal on both jambs)
+ */
+export const ROOM101_DOOR_SPEC = {
+  carvedZ0: 0.56,
+  carvedZ1: 2.09,
+  carvedWidthM: 1.53,
+  jambThicknessM: 0.09,
+  clearZ0: 0.65,
+  clearZ1: 2.0,
+  clearWidthM: 1.35,
+  hingeZ: 0.66,
+  leafWidthM: 1.33,
+} as const;
+
 // ============================================================================
 // MATERIAL-MERGED STATIC GEOMETRY BATCHER (KEEPS DRAW CALLS ULTRA-LOW)
 // ============================================================================
@@ -663,7 +681,7 @@ export function buildHeroInnPass4(
   const wallT = 0.48;
   const floorY = 0.42; // 1F oak floor cleanly above Pass 2 stone pad (0.38m)
   const floor1TopY = 3.82; // 3.40m lobby ceiling
-  const floor2Y = 3.96; // 2F Room 101 oak floor top surface
+  const floor2Y = 3.96; // 2F upper guest hall oak floor top surface (Room 101 is on 1F at y = 0.42m)
   const floor2TopY = 7.35; // Eaves height (3.39m 2F ceiling)
   const ridgeY = 11.15; // Steep pitched slate ridge (< 15.0m skyline cap)
   const upperH = floor2TopY - floor1TopY;
@@ -1211,15 +1229,19 @@ export function buildHeroInnPass4(
   room101Group.userData = {
     floorLevel: 1,
     floorY,
-    doorWidthM: 1.35,
+    doorWidthM: ROOM101_DOOR_SPEC.clearWidthM,
+    carvedOpeningWidthM: ROOM101_DOOR_SPEC.carvedWidthM,
+    jambThicknessM: ROOM101_DOOR_SPEC.jambThicknessM,
+    doorLeafWidthM: ROOM101_DOOR_SPEC.leafWidthM,
     flatThreshold: true,
   };
   permanentShell.add(room101Group);
 
   // Carved 1F Partition Wall at x = +0.15 separating Reception Lobby from Ground-Floor Room 101
   const partX = 0.15;
-  const r101DoorZ0 = 0.65;
-  const r101DoorZ1 = 2.00; // Exact 1.35m wide flat-threshold walkable & bike-accessible doorway!
+  const r101DoorZ0 = ROOM101_DOOR_SPEC.carvedZ0; // 0.56m
+  const r101DoorZ1 = ROOM101_DOOR_SPEC.carvedZ1; // 2.09m -> 1.53m carved opening; exact 1.35m clear between two 0.09m jambs!
+  const r101JambT = ROOM101_DOOR_SPEC.jambThicknessM; // 0.09m
   const r101DoorH = 2.34;
   const r101PartGeo = buildCarvedWallGeometry(D - wallT * 1.6, floor1TopY - floorY, 0.20, [
     // Remember rotateY(+PI/2) maps local +X -> -Z, so local x in [-r101DoorZ1, -r101DoorZ0] maps to world z in [r101DoorZ0, r101DoorZ1]!
@@ -1230,9 +1252,9 @@ export function buildHeroInnPass4(
   r101PartGeo.dispose();
 
   // Room 101 doorway oak casing & lintel (strictly flush flat floor threshold, ZERO lip!)
-  permBatch.addBox(0.24, r101DoorH, 0.09, materials.houseTimberDark, partX, floorY + r101DoorH * 0.5, r101DoorZ0 + 0.045);
-  permBatch.addBox(0.24, r101DoorH, 0.09, materials.houseTimberDark, partX, floorY + r101DoorH * 0.5, r101DoorZ1 - 0.045);
-  permBatch.addBox(0.26, 0.14, 1.54, materials.houseTimberDark, partX, floorY + r101DoorH + 0.05, (r101DoorZ0 + r101DoorZ1) * 0.5);
+  permBatch.addBox(0.24, r101DoorH, r101JambT, materials.houseTimberDark, partX, floorY + r101DoorH * 0.5, r101DoorZ0 + r101JambT * 0.5);
+  permBatch.addBox(0.24, r101DoorH, r101JambT, materials.houseTimberDark, partX, floorY + r101DoorH * 0.5, r101DoorZ1 - r101JambT * 0.5);
+  permBatch.addBox(0.26, 0.14, 1.72, materials.houseTimberDark, partX, floorY + r101DoorH + 0.05, (r101DoorZ0 + r101DoorZ1) * 0.5);
 
   // Brass "ROOM 101" plaque mounted on Reception Lobby side above the 1.35m doorway
   const plaqueTex = makePaintedSignTexture('ROOM 101', '', '#4a391e', '#dfb768', '#f8e6ba');
@@ -1253,17 +1275,18 @@ export function buildHeroInnPass4(
   plaqueMesh.position.set(partX - 0.12, floorY + r101DoorH + 0.26, (r101DoorZ0 + r101DoorZ1) * 0.5);
   room101Group.add(plaqueMesh);
 
-  // INTERACTIVE TOGGLEABLE 1.24m WIDE WOODEN ROOM 101 DOOR (`HERO_INN_ROOM101_DOOR_PIVOT`)
+  // INTERACTIVE TOGGLEABLE 1.33m WIDE WOODEN ROOM 101 DOOR (`HERO_INN_ROOM101_DOOR_PIVOT`)
+  // Clear jamb faces sit at z = 0.65m and z = 2.00m (exact 1.35m clear); pivot at z = 0.66m gives 10mm reveal on both sides!
   const room101DoorPivot = new THREE.Group();
   room101DoorPivot.name = 'HERO_INN_ROOM101_DOOR_PIVOT';
-  room101DoorPivot.position.set(partX + 0.02, floorY, r101DoorZ0 + 0.06);
+  room101DoorPivot.position.set(partX + 0.02, floorY, ROOM101_DOOR_SPEC.hingeZ);
   const r101DoorBatch = new MaterialBatcher();
-  // Door extends along +Z from hinge (0..+1.23m) when closed; swings cleanly inward (+X) into Room 101 when open!
-  r101DoorBatch.addRoundedBox(0.07, 2.28, 1.23, 0.015, materials.weatheredTimber, 0, 1.14, 0.615);
-  r101DoorBatch.addBox(0.098, 0.07, 0.76, materials.rustedIron, 0, 0.48, 0.38, 0, 0, 0, false, false);
-  r101DoorBatch.addBox(0.098, 0.07, 0.76, materials.rustedIron, 0, 1.78, 0.38, 0, 0, 0, false, false);
-  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(0.06, 1.04, 1.08), false, false);
-  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(-0.06, 1.04, 1.08), false, false);
+  // Door leaf (1.33m wide) extends along +Z from hinge (0..+1.33m) when closed; swings cleanly inward (+X) into Room 101!
+  r101DoorBatch.addRoundedBox(0.07, 2.28, ROOM101_DOOR_SPEC.leafWidthM, 0.015, materials.weatheredTimber, 0, 1.14, ROOM101_DOOR_SPEC.leafWidthM * 0.5);
+  r101DoorBatch.addBox(0.098, 0.07, 0.80, materials.rustedIron, 0, 0.48, 0.40, 0, 0, 0, false, false);
+  r101DoorBatch.addBox(0.098, 0.07, 0.80, materials.rustedIron, 0, 1.78, 0.40, 0, 0, 0, false, false);
+  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(0.06, 1.04, 1.18), false, false);
+  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(-0.06, 1.04, 1.18), false, false);
   knobGeo.dispose();
   r101DoorBatch.flushTo(room101DoorPivot, 'ROOM101_DOOR');
   room101Group.add(room101DoorPivot);

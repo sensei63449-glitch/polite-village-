@@ -969,6 +969,7 @@ export function buildOctagonalFortress(
   const buttressMatrices: THREE.Matrix4[] = [];
   const merlonMatrices: THREE.Matrix4[] = [];
   const spikeMatrices: THREE.Matrix4[] = [];
+  const wallDefenseSpikeMatrices: THREE.Matrix4[] = [];
   const spikeAuditSamples: SpikeAuditSample[] = [];
 
   const dummy = new THREE.Object3D();
@@ -1088,6 +1089,61 @@ export function buildOctagonalFortress(
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         merlonMatrices.push(dummy.matrix.clone());
+      }
+    }
+
+    // Inner fortress wall-face anti-climb spike tiers (strictly INWARD facing the town; ZERO spikes on the outside!)
+    const innerUpperDir = new THREE.Vector3(
+      -outX * Math.cos(0.60),
+      -Math.sin(0.60), // ~34° inward & downward anti-climb tier facing town
+      -outZ * Math.cos(0.60),
+    ).normalize();
+    const qInnerUpper = new THREE.Quaternion().setFromUnitVectors(up, innerUpperDir);
+
+    const innerMidDir = new THREE.Vector3(
+      -outX * Math.cos(0.54),
+      -Math.sin(0.54), // ~31° inward & downward anti-climb tier facing town
+      -outZ * Math.cos(0.54),
+    ).normalize();
+    const qInnerMid = new THREE.Quaternion().setFromUnitVectors(up, innerMidDir);
+
+    const innerLowerDir = new THREE.Vector3(
+      -outX * Math.cos(0.48),
+      -Math.sin(0.48), // ~28° inward & downward tier clearing town roofs
+      -outZ * Math.cos(0.48),
+    ).normalize();
+    const qInnerLower = new THREE.Quaternion().setFromUnitVectors(up, innerLowerDir);
+
+    for (let sIdx = 0; sIdx < spans.length; sIdx++) {
+      const [sStart, sEnd] = spans[sIdx];
+      const safeStart = Math.max(sStart + 1.8, -sideFullLen * 0.455);
+      const safeEnd = Math.min(sEnd - 1.8, sideFullLen * 0.455);
+
+      // Three Dense Inner Wall-Face Anti-Climb Tiers (y = 13.4m, 18.6m, 23.8m facing strictly inward toward town)
+      const innerWallBelts: Array<{
+        y: number;
+        step: number;
+        offset: number;
+        quat: THREE.Quaternion;
+        sx: number;
+        sy: number;
+      }> = [
+        { y: 23.8, step: 1.36, offset: 0.4, quat: qInnerUpper, sx: 0.94, sy: 0.88 },
+        { y: 18.6, step: 1.42, offset: 1.05, quat: qInnerMid, sx: 0.92, sy: 0.84 },
+        { y: 13.4, step: 1.48, offset: 0.55, quat: qInnerLower, sx: 0.88, sy: 0.78 },
+      ];
+      for (const belt of innerWallBelts) {
+        for (let s = safeStart + belt.offset; s <= safeEnd - 0.4; s += belt.step) {
+          if (k === 4 && s >= 12.0 && s <= 68.0) continue; // Clear West Wall inner rampart staircase
+          if (k === 2 && s >= 40.0) continue; // Clear South Wall inner rampart staircase
+          const bx = outX * (WALL_INNER_APOTHEM + 0.08) + tanX * s;
+          const bz = outZ * (WALL_INNER_APOTHEM + 0.08) + tanZ * s;
+          dummy.position.set(bx, belt.y, bz);
+          dummy.quaternion.copy(belt.quat);
+          dummy.scale.set(belt.sx, belt.sy, belt.sx);
+          dummy.updateMatrix();
+          wallDefenseSpikeMatrices.push(dummy.matrix.clone());
+        }
       }
     }
 
@@ -1254,7 +1310,52 @@ export function buildOctagonalFortress(
     });
 
     fortressMerger.addMeshParts(tower);
+
   }
+
+  // Inner town-facing below-parapet spikes ONLY on the 4 West & East Gatehouse Barbican Towers (100% hidden from outside!)
+  const gatePierShaftHalfX = (WALL_THICKNESS + 3.8 - 0.16) * 0.5;
+  for (const gateSide of [-1, 1]) {
+    const cx = gateSide * (TOWN_APOTHEM - WALL_THICKNESS * 0.5 + 0.5);
+    const outDirX = gateSide;
+
+    const gDirInDown = new THREE.Vector3(
+      -outDirX * Math.cos(0.54),
+      -Math.sin(0.54),
+      0,
+    ).normalize();
+    const qGateInDown = new THREE.Quaternion().setFromUnitVectors(up, gDirInDown);
+
+    for (const pierSide of [-1, 1]) {
+      const cz = pierSide * 9.8;
+      // Three anti-climb shaft rows strictly on the inner town-facing X face below the 30m wall line
+      for (const gy of [26.2, 19.6, 13.0]) {
+        for (const oz of [-2.2, 0.0, 2.2]) {
+          dummy.position.set(cx - outDirX * gatePierShaftHalfX, gy, cz + oz);
+          dummy.quaternion.copy(qGateInDown);
+          dummy.scale.set(0.86, 0.78, 0.86);
+          dummy.updateMatrix();
+          wallDefenseSpikeMatrices.push(dummy.matrix.clone());
+        }
+      }
+    }
+  }
+
+  // Single GPU InstancedMesh for ALL Inner Fortress Wall & Tower Anti-Climb Defense Spikes (+1 draw call!)
+  const instWallDefenseSpikes = new THREE.InstancedMesh(
+    spikeGeo,
+    materials.rustedIron,
+    wallDefenseSpikeMatrices.length,
+  );
+  instWallDefenseSpikes.name = 'FORTRESS_WALL_DEFENSE_SPIKES';
+  instWallDefenseSpikes.castShadow = true;
+  instWallDefenseSpikes.receiveShadow = true;
+  for (let i = 0; i < wallDefenseSpikeMatrices.length; i++) {
+    instWallDefenseSpikes.setMatrixAt(i, wallDefenseSpikeMatrices[i]);
+  }
+  instWallDefenseSpikes.instanceMatrix.needsUpdate = true;
+  instWallDefenseSpikes.computeBoundingSphere();
+  fortressGroup.add(instWallDefenseSpikes);
 
   // 3. West Gatehouse (+ Grounded West Gate Guard Anchor) + Full Matching East Gatehouse + Inner Rampart Access
   const westGate = buildWestGatehouse(materials, lanternLights, fortressMerger);

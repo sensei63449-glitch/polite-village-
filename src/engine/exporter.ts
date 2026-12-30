@@ -18,6 +18,123 @@ export interface GlbExportResult {
   sizeBytes: number;
 }
 
+export interface AnchorsManifestEntry {
+  name: string;
+  position: [number, number, number];
+  quaternion: [number, number, number, number];
+  yawRad: number;
+}
+
+export interface AnchorsManifestDocument {
+  version: string;
+  origin: [number, number, number];
+  units: 'meters';
+  exportedAt: string;
+  anchors: Record<string, AnchorsManifestEntry>;
+}
+
+export interface AnchorsManifestExportResult {
+  filename: string;
+  anchorCount: number;
+  sizeBytes: number;
+}
+
+export const REQUIRED_MANIFEST_NODE_NAMES = [
+  'HERO_POTTERY_CART_ANCHOR',
+  'HERO_INN_ROOM_101',
+  'HERO_INN_ROOM101_DOOR_PIVOT',
+  'HERO_SOUTH_HORN_RIG',
+  'MARKET_WELL_ROOFED_ORIGIN',
+  'WEST_GATEHOUSE',
+  'EAST_GATEHOUSE',
+] as const;
+
+function round6(v: number): number {
+  const r = Math.round(v * 1e6) / 1e6;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+export function buildAnchorsManifest(
+  scene: THREE.Scene,
+): AnchorsManifestDocument {
+  scene.updateMatrixWorld(true);
+
+  const requiredSet = new Set<string>(REQUIRED_MANIFEST_NODE_NAMES);
+  const matched = new Map<string, THREE.Object3D>();
+
+  scene.traverse((obj) => {
+    if (!obj.name) return;
+    if (obj.userData?.excludeFromGlbExport) return;
+    const isRequiredLandmark = requiredSet.has(obj.name);
+    const isAnchorNode =
+      obj.name.startsWith('ANCHOR_') && !(obj instanceof THREE.Mesh);
+    if (isAnchorNode || isRequiredLandmark) {
+      if (!matched.has(obj.name)) {
+        matched.set(obj.name, obj);
+      }
+    }
+  });
+
+  const sortedNames = Array.from(matched.keys()).sort();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const fwd = new THREE.Vector3();
+  const anchors: Record<string, AnchorsManifestEntry> = {};
+
+  for (const name of sortedNames) {
+    const obj = matched.get(name)!;
+    obj.getWorldPosition(pos);
+    obj.getWorldQuaternion(quat);
+    fwd.set(0, 0, 1).applyQuaternion(quat);
+    const yawRad = Math.atan2(fwd.x, fwd.z);
+
+    anchors[name] = {
+      name,
+      position: [round6(pos.x), round6(pos.y), round6(pos.z)],
+      quaternion: [
+        round6(quat.x),
+        round6(quat.y),
+        round6(quat.z),
+        round6(quat.w),
+      ],
+      yawRad: round6(yawRad),
+    };
+  }
+
+  return {
+    version: 'pass5.2-final-freeze',
+    origin: [0, 0, 0],
+    units: 'meters',
+    exportedAt: new Date().toISOString(),
+    anchors,
+  };
+}
+
+export function exportAnchorsManifest(
+  scene: THREE.Scene,
+): AnchorsManifestExportResult {
+  const manifest = buildAnchorsManifest(scene);
+  const jsonText = JSON.stringify(manifest, null, 2);
+  const blob = new Blob([jsonText], { type: 'application/json' });
+  const filename = 'a_very_polite_city_pass5_anchors.json';
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+  return {
+    filename,
+    anchorCount: Object.keys(manifest.anchors).length,
+    sizeBytes: blob.size,
+  };
+}
+
 export async function exportSceneToGlb(
   scene: THREE.Scene,
   zone: ExportZone,

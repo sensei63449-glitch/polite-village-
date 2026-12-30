@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileJson,
   Flower2,
   Footprints,
   FolderUp,
@@ -91,6 +92,7 @@ interface ControlDockProps {
   exporting: boolean;
   exportMessage: string | null;
   onExportGlb: () => void;
+  onExportAnchorsJson: () => void;
   isSoftwareGl: boolean;
   // Poly Haven 1K Realism Pack + Local PBR & HDRI Loader
   textureSourceMode: TextureSourceMode;
@@ -174,6 +176,7 @@ export function ControlDock({
   exporting,
   exportMessage,
   onExportGlb,
+  onExportAnchorsJson,
   isSoftwareGl,
   textureSourceMode,
   onTextureSourceModeChange,
@@ -586,7 +589,7 @@ export function ControlDock({
                     </div>
                   </div>
 
-                  {/* Interactive 2nd-Floor Room 101 Door Toggle */}
+                  {/* Interactive Ground-Floor Room 101 Door Toggle */}
                   <div className="flex items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-xs text-slate-400 whitespace-nowrap">
                       <DoorOpen className="h-3.5 w-3.5" />
@@ -1088,6 +1091,15 @@ export function ControlDock({
                   >
                     <Download className="h-3.5 w-3.5 text-[#e5a042]" />
                     <span>{exporting ? 'Exporting...' : 'Export Blender .glb'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onExportAnchorsJson}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#161b22] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#e5a042]/50 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                    title="Export world coordinates, quaternions & yaw for all ANCHOR_* and key landmark nodes"
+                  >
+                    <FileJson className="h-3.5 w-3.5 text-[#e5a042]" />
+                    <span>Export Anchors JSON</span>
                   </button>
                 </div>
               </div>

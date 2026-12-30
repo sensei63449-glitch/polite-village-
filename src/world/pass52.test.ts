@@ -200,3 +200,132 @@ test('Pass 5.2: Bookmarks include East Escape Vista and Ground-Floor Hero Inn Ro
     `Room 101 bookmark must be on Ground Floor (got y=${room101.position[1]})`,
   );
 });
+
+test('Final .glb Freeze: South Cliff Ambush Anchors are grounded behind South Wall facing HERO_SOUTH_HORN_RIG', async () => {
+  const { SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES, getSouthCliffAmbushAnchorSpecs } =
+    await import('./hornRigBuilder');
+  const specs = getSouthCliffAmbushAnchorSpecs();
+  assert.equal(specs.length, 3);
+  assert.deepEqual(
+    specs.map((s) => s.name),
+    [...SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES],
+  );
+
+  const leader = specs.find((s) => s.name === 'ANCHOR_AMBUSH_LEADER')!;
+  const left = specs.find((s) => s.name === 'ANCHOR_AMBUSH_L')!;
+  const right = specs.find((s) => s.name === 'ANCHOR_AMBUSH_R')!;
+
+  for (const spec of specs) {
+    const [x, y, z] = spec.position;
+    // Behind South Wall (z > 160m) and safely north of the steep canyon rim drop (z <= 170.5m)
+    assert.ok(z > TOWN_APOTHEM + 4.0 && z <= 170.5, `${spec.name} z=${z} off South Cliff ledge`);
+    // Snapped strictly to analytical getGroundY(x, z)
+    const groundY = getGroundY(x, z);
+    assert.ok(
+      Math.abs(y - groundY) < 1e-6,
+      `${spec.name} y=${y} does not match getGroundY=${groundY}`,
+    );
+    // Forward direction (+Z rotated by yawRad) faces HERO_SOUTH_HORN_RIG
+    const fwd = new THREE.Vector3(Math.sin(spec.yawRad), 0, Math.cos(spec.yawRad)).normalize();
+    const toHorn = new THREE.Vector3(
+      spec.target[0] - x,
+      0,
+      spec.target[2] - z,
+    ).normalize();
+    assert.ok(
+      fwd.dot(toHorn) > 0.96,
+      `${spec.name} not facing HERO_SOUTH_HORN_RIG (dot=${fwd.dot(toHorn).toFixed(3)})`,
+    );
+  }
+
+  // Left and right flanks offset ~3.2m laterally from leader
+  const distL = Math.hypot(
+    left.position[0] - leader.position[0],
+    left.position[2] - leader.position[2],
+  );
+  const distR = Math.hypot(
+    right.position[0] - leader.position[0],
+    right.position[2] - leader.position[2],
+  );
+  assert.ok(distL >= 3.0 && distL <= 3.4, `Left flank offset ${distL.toFixed(2)}m outside ~3.2m`);
+  assert.ok(distR >= 3.0 && distR <= 3.4, `Right flank offset ${distR.toFixed(2)}m outside ~3.2m`);
+});
+
+test('Final .glb Freeze: Room 101 carved opening is 1.53m with exact 1.35m clear jamb width & 1.33m non-overlapping leaf', async () => {
+  const { ROOM101_DOOR_SPEC } = await import('./heroInnBuilder');
+  assert.equal(ROOM101_DOOR_SPEC.carvedZ0, 0.56);
+  assert.equal(ROOM101_DOOR_SPEC.carvedZ1, 2.09);
+  const carvedW = Number(
+    (ROOM101_DOOR_SPEC.carvedZ1 - ROOM101_DOOR_SPEC.carvedZ0).toFixed(4),
+  );
+  assert.equal(carvedW, 1.53);
+
+  const innerNorthJamb = Number(
+    (ROOM101_DOOR_SPEC.carvedZ0 + ROOM101_DOOR_SPEC.jambThicknessM).toFixed(4),
+  );
+  const innerSouthJamb = Number(
+    (ROOM101_DOOR_SPEC.carvedZ1 - ROOM101_DOOR_SPEC.jambThicknessM).toFixed(4),
+  );
+  const clearWidth = Number((innerSouthJamb - innerNorthJamb).toFixed(4));
+  assert.equal(clearWidth, 1.35);
+  assert.equal(ROOM101_DOOR_SPEC.clearWidthM, 1.35);
+
+  // 1.33m door leaf sits strictly inside [innerNorthJamb, innerSouthJamb] when closed (zero jamb overlap)
+  assert.equal(ROOM101_DOOR_SPEC.leafWidthM, 1.33);
+  const leafZ0 = ROOM101_DOOR_SPEC.hingeZ;
+  const leafZ1 = Number((ROOM101_DOOR_SPEC.hingeZ + ROOM101_DOOR_SPEC.leafWidthM).toFixed(4));
+  assert.ok(
+    leafZ0 > innerNorthJamb && leafZ1 < innerSouthJamb,
+    `Door leaf [${leafZ0}, ${leafZ1}] overlaps jambs [${innerNorthJamb}, ${innerSouthJamb}]`,
+  );
+});
+
+test('Final .glb Freeze: buildAnchorsManifest exports all ANCHOR_* and required landmark nodes with world transforms', async () => {
+  const { buildAnchorsManifest, REQUIRED_MANIFEST_NODE_NAMES } = await import(
+    '../engine/exporter'
+  );
+  const scene = new THREE.Scene();
+  const parent = new THREE.Group();
+  parent.position.set(10, 2, -5);
+  parent.rotation.y = Math.PI * 0.5;
+  scene.add(parent);
+
+  const anchorA = new THREE.Group();
+  anchorA.name = 'ANCHOR_AMBUSH_LEADER';
+  anchorA.position.set(0, 0, 4);
+  const debugRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.4, 0.5, 8),
+    new THREE.MeshBasicMaterial(),
+  );
+  debugRing.name = 'ANCHOR_AMBUSH_LEADER_DEBUG_RING';
+  debugRing.userData.excludeFromGlbExport = true;
+  anchorA.add(debugRing);
+  const childMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.2, 0.2, 0.2),
+    new THREE.MeshBasicMaterial(),
+  );
+  childMesh.name = 'ANCHOR_AMBUSH_LEADER_MESH_0';
+  anchorA.add(childMesh);
+  parent.add(anchorA);
+
+  for (const reqName of REQUIRED_MANIFEST_NODE_NAMES) {
+    const g = new THREE.Group();
+    g.name = reqName;
+    g.position.set(1, 0, 2);
+    scene.add(g);
+  }
+
+  const manifest = buildAnchorsManifest(scene);
+  assert.ok(manifest.anchors.ANCHOR_AMBUSH_LEADER);
+  assert.equal(manifest.anchors.ANCHOR_AMBUSH_LEADER_DEBUG_RING, undefined);
+  assert.equal(manifest.anchors.ANCHOR_AMBUSH_LEADER_MESH_0, undefined);
+  // Local (0,0,4) rotated +90 deg around Y inside parent at (10,2,-5) -> world (14, 2, -5)
+  assert.deepEqual(manifest.anchors.ANCHOR_AMBUSH_LEADER.position, [14, 2, -5]);
+  assert.ok(
+    Math.abs(manifest.anchors.ANCHOR_AMBUSH_LEADER.yawRad - Math.PI * 0.5) < 1e-4,
+  );
+  for (const reqName of REQUIRED_MANIFEST_NODE_NAMES) {
+    assert.ok(manifest.anchors[reqName], `Missing manifest entry for ${reqName}`);
+    assert.equal(manifest.anchors[reqName].quaternion.length, 4);
+  }
+});

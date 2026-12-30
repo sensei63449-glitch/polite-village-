@@ -5,7 +5,10 @@ import type {
   AuditReport,
 } from '../types/world';
 import type { SpikeAuditSample } from '../world/fortressBuilder';
-import type { HornAimAuditSample } from '../world/hornRigBuilder';
+import {
+  SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES,
+  type HornAimAuditSample,
+} from '../world/hornRigBuilder';
 import type { OuterBiomeStats } from '../world/outerBiomeBuilder';
 import { getEastRoadZ } from '../world/roadProfile';
 import {
@@ -555,6 +558,50 @@ export function runWorldAuditAsync(
           position: [10.5, RIVER_WATER_Y + 1, 194.5],
         });
       }
+
+      // Final .glb Freeze: Verify all 3 grounded South Cliff Ambush Anchors exist & exclude debug rings from .glb
+      for (const anchorName of SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES) {
+        const anchorNode = scene.getObjectByName(anchorName);
+        if (!anchorNode) {
+          issues.push({
+            id: `south_cliff_ambush_missing_${anchorName}`,
+            objectName: anchorName,
+            category: 'clearance',
+            severity: 'error',
+            message: `South Cliff ambush anchor "${anchorName}" missing from HERO_HORN_RIG`,
+            deltaMeters: 1,
+            position: [42.5, 2.0, 168.4],
+          });
+          continue;
+        }
+        const expectedGroundY = getGroundY(anchorNode.position.x, anchorNode.position.z);
+        const yDelta = Math.abs(anchorNode.position.y - expectedGroundY);
+        if (yDelta > 0.05) {
+          issues.push({
+            id: `south_cliff_ambush_ground_${anchorName}`,
+            objectName: anchorName,
+            category: 'grounding',
+            severity: 'error',
+            message: `Ambush anchor "${anchorName}" off analytical ground by ${yDelta.toFixed(2)}m`,
+            deltaMeters: yDelta,
+            position: [anchorNode.position.x, anchorNode.position.y + 1.5, anchorNode.position.z],
+          });
+        }
+        for (const child of anchorNode.children) {
+          if (child instanceof THREE.Mesh && child.userData?.excludeFromGlbExport !== true) {
+            issues.push({
+              id: `south_cliff_ambush_debug_tag_${anchorName}`,
+              objectName: child.name || anchorName,
+              category: 'clearance',
+              severity: 'error',
+              message: `Visual debug mesh inside "${anchorName}" must set userData.excludeFromGlbExport = true`,
+              deltaMeters: 1,
+              position: [anchorNode.position.x, anchorNode.position.y + 1.5, anchorNode.position.z],
+            });
+            break;
+          }
+        }
+      }
     }
 
     // Pass 5.2: Verify Draw-Call Budget (strictly < 450 calls!)
@@ -796,7 +843,8 @@ export function runWorldAuditAsync(
       }
       if (
         innRoom101.userData?.floorLevel !== 1 ||
-        Number(innRoom101.userData?.doorWidthM ?? 0) < 1.34 ||
+        Number(innRoom101.userData?.doorWidthM ?? 0) < 1.349 ||
+        Number(innRoom101.userData?.carvedOpeningWidthM ?? 0) < 1.529 ||
         innRoom101.userData?.flatThreshold !== true
       ) {
         issues.push({
@@ -804,7 +852,7 @@ export function runWorldAuditAsync(
           objectName: 'HERO_INN_ROOM_101',
           category: 'inn_pad',
           severity: 'error',
-          message: 'Room 101 must sit on Floor 1 with >=1.35m flat-threshold doorway for Kaze',
+          message: 'Room 101 must sit on Floor 1 with 1.53m carved opening (exact 1.35m clear between 0.09m jambs) and flat threshold',
           deltaMeters: 1,
           position: [HERO_INN_LOT.x + 2, 2.2, HERO_INN_LOT.z + 1],
         });

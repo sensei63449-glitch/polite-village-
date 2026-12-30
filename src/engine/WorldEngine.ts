@@ -16,7 +16,12 @@ import {
   type TimeOfDayPreset,
 } from '../types/world';
 import { disposeObject3D } from './dispose';
-import { exportSceneToGlb, type GlbExportResult } from './exporter';
+import {
+  exportAnchorsManifest,
+  exportSceneToGlb,
+  type AnchorsManifestExportResult,
+  type GlbExportResult,
+} from './exporter';
 import {
   createLocalAssetManager,
   type LocalAssetManager,
@@ -773,6 +778,10 @@ export class WorldEngine {
     return exportSceneToGlb(this.scene, zone);
   }
 
+  public exportAnchorsJson(): AnchorsManifestExportResult {
+    return exportAnchorsManifest(this.scene);
+  }
+
   private updateCamera(dt: number): void {
     if (this.transitionActive) {
       const alpha = 1 - Math.exp(-6.5 * dt);
@@ -1078,7 +1087,7 @@ export class WorldEngine {
       this.setEastGateOpenFactorFn?.(this.doorOpenCurrent);
     }
 
-    // 2b-iii. Smoothly damp interactive 2nd-floor Room 101 wooden door
+    // 2b-iii. Smoothly damp interactive ground-floor Room 101 wooden door
     if (Math.abs(this.room101DoorTarget - this.room101DoorCurrent) > 0.0005) {
       this.room101DoorCurrent = THREE.MathUtils.damp(
         this.room101DoorCurrent,

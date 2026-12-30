@@ -38,6 +38,71 @@ export interface HornRigBuildResult {
   dispose: () => void;
 }
 
+export const SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES = [
+  'ANCHOR_AMBUSH_LEADER',
+  'ANCHOR_AMBUSH_L',
+  'ANCHOR_AMBUSH_R',
+] as const;
+
+export type SouthCliffAmbushAnchorName =
+  (typeof SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES)[number];
+
+export interface SouthCliffAmbushAnchorSpec {
+  name: SouthCliffAmbushAnchorName;
+  position: [number, number, number];
+  yawRad: number;
+  target: [number, number, number];
+}
+
+/**
+ * Analytical South Cliff ledge ambush vantage anchors behind the South Wall (z > 160m)
+ * overlooking HERO_SOUTH_HORN_RIG (24.0, 181.5) and the South Cliff Trail approach.
+ * Leader sits on the flat cliff bench; L/R flanks offset ~3.2m laterally and angle slightly inward.
+ */
+export function getSouthCliffAmbushAnchorSpecs(): SouthCliffAmbushAnchorSpec[] {
+  const hornTargetX = 24.0;
+  const hornTargetZ = 181.5;
+  const hornTargetY = getGroundY(hornTargetX, hornTargetZ);
+
+  const leaderX = 42.5;
+  const leaderZ = 168.4;
+  // Lateral flank offset along the South Cliff ledge (~3.18m each side, staying strictly on flat bench z <= 170m)
+  const flankDx = 2.8;
+  const flankDz = 1.5;
+
+  const rawPoints: Array<{
+    name: SouthCliffAmbushAnchorName;
+    x: number;
+    z: number;
+    inwardPinchRad: number;
+  }> = [
+    { name: 'ANCHOR_AMBUSH_LEADER', x: leaderX, z: leaderZ, inwardPinchRad: 0.0 },
+    {
+      name: 'ANCHOR_AMBUSH_L',
+      x: leaderX + flankDx,
+      z: leaderZ + flankDz,
+      inwardPinchRad: -0.08,
+    },
+    {
+      name: 'ANCHOR_AMBUSH_R',
+      x: leaderX - flankDx,
+      z: leaderZ - flankDz,
+      inwardPinchRad: 0.08,
+    },
+  ];
+
+  return rawPoints.map((pt) => {
+    const gy = getGroundY(pt.x, pt.z);
+    const baseYaw = Math.atan2(hornTargetX - pt.x, hornTargetZ - pt.z);
+    return {
+      name: pt.name,
+      position: [pt.x, gy, pt.z],
+      yawRad: baseYaw + pt.inwardPinchRad,
+      target: [hornTargetX, hornTargetY, hornTargetZ],
+    };
+  });
+}
+
 function normalizeForMerge(rawGeo: THREE.BufferGeometry): THREE.BufferGeometry {
   const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
   if (!g.attributes.normal) g.computeVertexNormals();
@@ -1147,6 +1212,52 @@ export function buildHeroSouthHornRig(
   }
   hornRigRoot.add(shockwaveGroup);
 
+  // =========================================================================
+  // 6. SOUTH CLIFF AMBUSH ANCHORS (exportable THREE.Group nodes; debug rings excluded from .glb)
+  // =========================================================================
+  const ambushDebugRingGeo = new THREE.RingGeometry(0.42, 0.56, 20);
+  ambushDebugRingGeo.rotateX(-Math.PI * 0.5);
+  const ambushDebugArrowGeo = new THREE.ConeGeometry(0.16, 0.36, 3);
+  ambushDebugArrowGeo.rotateX(Math.PI * 0.5);
+  const ambushDebugMat = new THREE.MeshBasicMaterial({
+    color: 0xe5a042,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  const ambushSpecs = getSouthCliffAmbushAnchorSpecs();
+  for (const spec of ambushSpecs) {
+    const anchorGroup = new THREE.Group();
+    anchorGroup.name = spec.name;
+    anchorGroup.position.set(spec.position[0], spec.position[1], spec.position[2]);
+    anchorGroup.rotation.y = spec.yawRad;
+    anchorGroup.userData = {
+      anchorType: 'south_cliff_ambush',
+      groundY: spec.position[1],
+      target: spec.target,
+    };
+
+    const debugRing = new THREE.Mesh(ambushDebugRingGeo, ambushDebugMat);
+    debugRing.name = `${spec.name}_DEBUG_RING`;
+    debugRing.position.y = 0.04;
+    debugRing.castShadow = false;
+    debugRing.receiveShadow = false;
+    debugRing.userData.excludeFromGlbExport = true;
+    anchorGroup.add(debugRing);
+
+    const debugArrow = new THREE.Mesh(ambushDebugArrowGeo, ambushDebugMat);
+    debugArrow.name = `${spec.name}_DEBUG_ARROW`;
+    debugArrow.position.set(0, 0.045, 0.62);
+    debugArrow.castShadow = false;
+    debugArrow.receiveShadow = false;
+    debugArrow.userData.excludeFromGlbExport = true;
+    anchorGroup.add(debugArrow);
+
+    hornRigRoot.add(anchorGroup);
+  }
+
   // Store mathematical Safeguard #1 & Pass 4.5 audit samples for worldAudit.ts
   const auditSample: HornAimAuditSample = {
     position: [bellMouthPos.x, bellMouthPos.y, bellMouthPos.z],
@@ -1254,6 +1365,9 @@ export function buildHeroSouthHornRig(
       sprayGeo.dispose();
       sprayMat.dispose();
       sprayTex.dispose();
+      ambushDebugRingGeo.dispose();
+      ambushDebugArrowGeo.dispose();
+      ambushDebugMat.dispose();
       for (const r of shockRings) r.mat.dispose();
     },
   };

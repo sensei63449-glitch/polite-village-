@@ -308,6 +308,21 @@ export default function App() {
     }
   }, [exportZone, exporting]);
 
+  const handleExportAnchorsJson = useCallback(() => {
+    if (!engineRef.current) return;
+    try {
+      const res = engineRef.current.exportAnchorsJson();
+      const kb = (res.sizeBytes / 1024).toFixed(1);
+      setExportMessage(
+        `Exported ${res.filename} (${res.anchorCount} anchors, ${kb} KB)`,
+      );
+    } catch (err) {
+      setExportMessage(
+        err instanceof Error ? err.message : 'Failed to export anchors JSON.',
+      );
+    }
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#0e1116]">
       {/* Isolated Full-Bleed 3D Viewport */}
@@ -404,6 +419,7 @@ export default function App() {
         exporting={exporting}
         exportMessage={exportMessage}
         onExportGlb={handleExportGlb}
+        onExportAnchorsJson={handleExportAnchorsJson}
         isSoftwareGl={telemetry.isSoftwareGl}
         textureSourceMode={textureSourceMode}
         onTextureSourceModeChange={handleTextureSourceModeChange}
