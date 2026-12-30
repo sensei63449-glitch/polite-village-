@@ -25,69 +25,77 @@ interface MoodConfig {
   emissiveIntensity: number;
   windowWarmIntensity: number;
   gaslampHaloOpacity: number;
+  riverSkyColor: number;
+  snowAlpenglow: number;
 }
 
 const MOOD_PRESETS: Record<TimeOfDayPreset, MoodConfig> = {
   sunlit: {
-    zenithColor: 0x3272c4,
-    horizonColor: 0xbdd9ef,
+    zenithColor: 0x2e6ec2,
+    horizonColor: 0xbedbf2,
     groundColor: 0x355029,
     cloudColor: 0xf9fcff,
-    cloudCover: 0.42,
-    // Low warm ~34 deg elevation (Sheet LD-107) slicing diagonally from upper-left across West Approach canopy tunnel
+    cloudCover: 0.4,
+    // Low warm ~34 deg elevation slicing diagonally across West Approach canopy, snow peaks & rapids
     sunDir: [-0.28, 0.56, -0.78],
     sunColor: 0xffe8be,
-    sunIntensity: 2.65,
+    sunIntensity: 2.68,
     hemiSky: 0x7cb4ec,
     hemiGround: 0x26441e,
-    hemiIntensity: 0.84,
+    hemiIntensity: 0.85,
     fogColor: 0xbcd4e4,
-    fogDensity: 0.00055,
+    fogDensity: 0.00048,
     exposure: 1.03,
     lanternIntensity: 6,
     emissiveIntensity: 1.6,
     windowWarmIntensity: 0.28,
     gaslampHaloOpacity: 0.12,
+    riverSkyColor: 0x84c6f2,
+    snowAlpenglow: 0xfff6e6,
   },
   overcast: {
-    zenithColor: 0x6f7c87,
-    horizonColor: 0xa4b0b9,
-    groundColor: 0x3b403c,
-    cloudColor: 0xc2cbd1,
+    zenithColor: 0x677480,
+    horizonColor: 0x9ca9b4,
+    groundColor: 0x363b38,
+    cloudColor: 0xbcc6cd,
     cloudCover: 1.0,
     sunDir: [-0.42, 0.72, 0.55],
-    sunColor: 0xeaf0f5,
-    sunIntensity: 1.55,
-    hemiSky: 0x9aa6b0,
-    hemiGround: 0x303638,
-    hemiIntensity: 1.05,
-    fogColor: 0x9ca7b0,
-    fogDensity: 0.00145,
-    exposure: 1.05,
+    sunColor: 0xe6eef5,
+    sunIntensity: 1.48,
+    hemiSky: 0x96a4b0,
+    hemiGround: 0x2d3336,
+    hemiIntensity: 1.04,
+    fogColor: 0x98a4ae,
+    fogDensity: 0.00135,
+    exposure: 1.04,
     lanternIntensity: 22,
     emissiveIntensity: 2.8,
-    windowWarmIntensity: 0.72,
+    windowWarmIntensity: 0.75,
     gaslampHaloOpacity: 0.36,
+    riverSkyColor: 0x8395a4,
+    snowAlpenglow: 0xdce6f0,
   },
   dusk: {
-    zenithColor: 0x22293e,
-    horizonColor: 0x5c5b70,
-    groundColor: 0x1d2028,
-    cloudColor: 0x776e7f,
-    cloudCover: 0.92,
-    sunDir: [-0.84, 0.24, 0.48],
-    sunColor: 0xffb97a,
-    sunIntensity: 1.15,
-    hemiSky: 0x455078,
-    hemiGround: 0x1e202c,
-    hemiIntensity: 0.72,
-    fogColor: 0x484d61,
-    fogDensity: 0.0019,
+    zenithColor: 0x1b2238,
+    horizonColor: 0x524c68,
+    groundColor: 0x181b24,
+    cloudColor: 0x6d647c,
+    cloudCover: 0.9,
+    sunDir: [-0.84, 0.22, 0.48],
+    sunColor: 0xffb270,
+    sunIntensity: 1.08,
+    hemiSky: 0x3e4a76,
+    hemiGround: 0x1a1d28,
+    hemiIntensity: 0.68,
+    fogColor: 0x42475d,
+    fogDensity: 0.00165,
     exposure: 1.0,
-    lanternIntensity: 34,
-    emissiveIntensity: 3.7,
-    windowWarmIntensity: 1.35,
-    gaslampHaloOpacity: 0.56,
+    lanternIntensity: 38,
+    emissiveIntensity: 3.9,
+    windowWarmIntensity: 1.55,
+    gaslampHaloOpacity: 0.6,
+    riverSkyColor: 0x495b80,
+    snowAlpenglow: 0xa2b2cf,
   },
   night: {
     zenithColor: 0x0c111e,
@@ -102,35 +110,43 @@ const MOOD_PRESETS: Record<TimeOfDayPreset, MoodConfig> = {
     hemiGround: 0x10131c,
     hemiIntensity: 0.48,
     fogColor: 0x192030,
-    fogDensity: 0.0023,
+    fogDensity: 0.0021,
     exposure: 0.96,
     lanternIntensity: 44,
     emissiveIntensity: 4.3,
     windowWarmIntensity: 0.45,
     gaslampHaloOpacity: 0.68,
+    riverSkyColor: 0x22324e,
+    snowAlpenglow: 0x7e96bc,
   },
   sunset: {
-    zenithColor: 0x3b4863,
-    horizonColor: 0xd99b6a,
-    groundColor: 0x332b29,
-    cloudColor: 0xebaa78,
-    cloudCover: 0.78,
-    // Low 8-degree golden rim sun aligned with the West-to-East road axis
-    sunDir: [-0.97, 0.14, 0.18],
-    sunColor: 0xffa657,
-    sunIntensity: 2.35,
-    hemiSky: 0x757b99,
-    hemiGround: 0x3a2e28,
-    hemiIntensity: 0.76,
-    fogColor: 0xa48578,
-    fogDensity: 0.0016,
-    exposure: 1.04,
-    lanternIntensity: 30,
-    emissiveIntensity: 3.4,
-    windowWarmIntensity: 1.05,
-    gaslampHaloOpacity: 0.48,
+    zenithColor: 0x333f64,
+    horizonColor: 0xea985f,
+    groundColor: 0x342a28,
+    cloudColor: 0xf8b67d,
+    cloudCover: 0.62,
+    // Pass 5.2: Low golden-amber solar disc perched at ~7.58 deg directly over the open +X East Escape valley!
+    sunDir: [0.991, 0.132, 0.014],
+    sunColor: 0xffa64d,
+    sunIntensity: 2.65,
+    hemiSky: 0x7c7b9d,
+    hemiGround: 0x3c2e28,
+    hemiIntensity: 0.80,
+    fogColor: 0xc99272,
+    fogDensity: 0.00052,
+    exposure: 1.05,
+    lanternIntensity: 32,
+    emissiveIntensity: 3.5,
+    windowWarmIntensity: 1.15,
+    gaslampHaloOpacity: 0.5,
+    riverSkyColor: 0xe09872,
+    snowAlpenglow: 0xffb68c,
   },
 };
+
+export function getMoodSunDir(preset: TimeOfDayPreset): [number, number, number] {
+  return [...MOOD_PRESETS[preset].sunDir];
+}
 
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldDir;
@@ -208,17 +224,22 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       baseSky = mix(baseSky, cloudShade, blendAmt);
     }
 
-    // Atmospheric sun scatter & warm poetic solar halo
-    float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
-    float scatter =
-      pow(sunDot, 7.0) * (0.38 - uCloudCover * 0.22) +
-      pow(sunDot, 64.0) * (0.85 - uCloudCover * 0.68) +
-      smoothstep(0.9985, 0.9996, sunDot) * (1.2 - uCloudCover * 1.0);
-    baseSky += uSunColor * max(0.0, scatter);
+    // Atmospheric sun scatter, warm golden-rose horizon glow & crisp low-elevation solar disc
+    vec3 normSunDir = normalize(uSunDir);
+    float sunDot = max(0.0, dot(dir, normSunDir));
+    float lowSunMask = 1.0 - smoothstep(0.10, 0.36, normSunDir.y);
+    float hazeClear = 1.0 - smoothstep(0.88, 1.0, uCloudCover);
+    float broadScatter =
+      pow(sunDot, 5.0) * (0.38 - uCloudCover * 0.16 + lowSunMask * 0.24) +
+      pow(sunDot, 36.0) * (0.78 - uCloudCover * 0.42 + lowSunMask * 0.42);
+    float solarHalo = pow(sunDot, 220.0) * (1.25 + lowSunMask * 0.85) * hazeClear;
+    float solarDisc = smoothstep(0.99915, 0.99972, sunDot) * (2.6 + lowSunMask * 1.4) * hazeClear;
+    vec3 discColor = mix(uSunColor, vec3(1.0, 0.96, 0.84), smoothstep(0.99945, 0.99985, sunDot));
+    baseSky += uSunColor * max(0.0, broadScatter + solarHalo) + discColor * max(0.0, solarDisc);
 
-    // Horizon mist band tying directly into FogExp2
-    float horizonBand = exp(-abs(y) * 9.5);
-    baseSky = mix(baseSky, uHorizonColor, horizonBand * 0.52);
+    // Horizon mist band tying directly into FogExp2 (softened right over the solar disc so the sun shines through!)
+    float horizonBand = exp(-abs(y) * 9.5) * (1.0 - clamp(solarDisc * 0.38, 0.0, 0.85));
+    baseSky = mix(baseSky, uHorizonColor, horizonBand * 0.50);
 
     gl_FragColor = vec4(baseSky, 1.0);
   }
@@ -238,6 +259,9 @@ export interface SkyLightingRig {
   getGaslampIntensity: () => number;
   getSunDirection: (target: THREE.Vector3) => THREE.Vector3;
   getSunIntensityNorm: () => number;
+  getSunColor: (target: THREE.Color) => THREE.Color;
+  getRiverSkyColor: (target: THREE.Color) => THREE.Color;
+  getSnowAlpenglow: (target: THREE.Color) => THREE.Color;
   setShadowMapSize: (size: 1024 | 2048) => void;
   getShadowMapSize: () => number;
   applyCustomHdri: (hdrTexture: THREE.DataTexture | THREE.Texture) => void;
@@ -330,6 +354,9 @@ export function createSkyLightingRig(
   scene.fog = fog;
 
   const activeSunDir = new THREE.Vector3(...initialPreset.sunDir).normalize();
+  const activeSunColor = new THREE.Color(initialPreset.sunColor);
+  const activeRiverSkyColor = new THREE.Color(initialPreset.riverSkyColor);
+  const activeSnowAlpenglow = new THREE.Color(initialPreset.snowAlpenglow);
   let activeSunIntensityNorm = Math.min(1.0, initialPreset.sunIntensity / 2.65);
   let activeGaslampIntensity = initialPreset.lanternIntensity;
 
@@ -437,6 +464,9 @@ export function createSkyLightingRig(
     skyUniforms.uSunColor.value.setHex(cfg.sunColor);
     skyUniforms.uCloudCover.value = cfg.cloudCover;
     activeSunDir.set(...cfg.sunDir).normalize();
+    activeSunColor.setHex(cfg.sunColor);
+    activeRiverSkyColor.setHex(cfg.riverSkyColor);
+    activeSnowAlpenglow.setHex(cfg.snowAlpenglow);
     skyUniforms.uSunDir.value.copy(activeSunDir);
 
     bakeUnifiedSkyPMREM();
@@ -513,6 +543,9 @@ export function createSkyLightingRig(
     getGaslampIntensity: () => activeGaslampIntensity,
     getSunDirection: (target: THREE.Vector3) => target.copy(activeSunDir),
     getSunIntensityNorm: () => activeSunIntensityNorm,
+    getSunColor: (target: THREE.Color) => target.copy(activeSunColor),
+    getRiverSkyColor: (target: THREE.Color) => target.copy(activeRiverSkyColor),
+    getSnowAlpenglow: (target: THREE.Color) => target.copy(activeSnowAlpenglow),
     setShadowMapSize,
     getShadowMapSize: () => activeShadowMapSize,
     applyCustomHdri,

@@ -23,10 +23,19 @@ import {
   registerSolidFootprint,
   smoothstep,
 } from '../engine/spatialLock';
+import { RIVER_BOULDER_WAKES } from './pass5AlpineRiver';
+import {
+  OUTER_ROAD_STYLES,
+  getEastRoadSlope,
+  getEastRoadZ,
+  sampleOuterRoadProfile,
+  sampleOuterRoadWidthScale,
+  type OuterRoadStyle,
+} from './roadProfile';
 
 /**
- * Pass 1 + Pass 4.5 Macro Terrain, Roads, Reflective South Canyon River (-42m),
- * Dramatic Stepped Limestone Cliff Ledges (1 InstancedMesh), and Instanced Canyon Mist.
+ * Pass 1 + Pass 4.5 + Pass 5 Macro Terrain, Roads, Fast-Flowing South Canyon River (-30m),
+ * 16 Instanced Emerging River Boulders, and Dramatic Stepped Limestone Cliff Ledges.
  */
 
 export interface TerrainBuildResult {
@@ -37,10 +46,10 @@ export interface TerrainBuildResult {
 }
 
 function buildHighlandTerrainMesh(materials: WorldMaterialBank): THREE.Mesh {
-  const widthX = 2300;
-  const depthZ = 2000;
-  const centerX = 110;
-  const segX = 256;
+  const widthX = 2900;
+  const depthZ = 2100;
+  const centerX = 360;
+  const segX = 272;
   const segZ = 224;
 
   const geo = new THREE.PlaneGeometry(widthX, depthZ, segX, segZ);
@@ -52,6 +61,7 @@ function buildHighlandTerrainMesh(materials: WorldMaterialBank): THREE.Mesh {
 
   const colTurf = new THREE.Color('#4a9228');
   const colSunlitRidge = new THREE.Color('#76bd34');
+  const colEastGoldMeadow = new THREE.Color('#80b438');
   const colHollow = new THREE.Color('#28641d');
   const colForestFloor = new THREE.Color('#22541a');
   const colApron = new THREE.Color('#529a2c');
@@ -88,6 +98,12 @@ function buildHighlandTerrainMesh(materials: WorldMaterialBank): THREE.Mesh {
       tmp.lerp(colForestFloor, forestT * 0.55);
     }
 
+    // Warm green-gold sunlit foothills across the East Escape valley (Band 1 & Band 2)
+    if (x > 185 && x < 1020 && y > -4.5 && y < 38.0) {
+      const eastMeadowT = smoothstep(185, 320, x) * (1.0 - smoothstep(820, 1020, x));
+      tmp.lerp(colEastGoldMeadow, eastMeadowT * (0.34 + 0.32 * nPatch));
+    }
+
     if (octDist <= TOWN_APOTHEM + 28) {
       const apronT = 1.0 - smoothstep(TOWN_APOTHEM + 18, TOWN_APOTHEM + 30, octDist);
       tmp.lerp(colApron, apronT * 0.65);
@@ -100,9 +116,12 @@ function buildHighlandTerrainMesh(materials: WorldMaterialBank): THREE.Mesh {
         const sT = 1.0 - smoothstep(3.2, 8.8, dWest);
         tmp.lerp(colRoadShoulder, sT * 0.55);
       }
-    } else if (x > 158 && x < 980 && Math.abs(z) < 9.0) {
-      const sT = 1.0 - smoothstep(3.2, 8.8, Math.abs(z));
-      tmp.lerp(colRoadShoulder, sT * 0.55);
+    } else if (x > 158 && x < EAST_ROAD_END_X + 20) {
+      const dEast = Math.abs(z - getEastRoadZ(Math.min(x, EAST_ROAD_END_X)));
+      if (dEast < 9.0) {
+        const sT = 1.0 - smoothstep(3.2, 8.8, dEast);
+        tmp.lerp(colRoadShoulder, sT * 0.55);
+      }
     }
 
     if (slope > 0.3 || y < -5.5) {
@@ -117,10 +136,11 @@ function buildHighlandTerrainMesh(materials: WorldMaterialBank): THREE.Mesh {
     }
 
     if (y > 32.0) {
-      const mtnT = smoothstep(30.0, 105.0, y);
-      tmp.lerp(colMountain, mtnT * 0.8);
-      if (y > 145.0) {
-        tmp.lerp(colPeak, smoothstep(145.0, 245.0, y) * 0.68);
+      const mtnT = smoothstep(30.0, 96.0, y);
+      tmp.lerp(colMountain, mtnT * 0.78);
+      if (y > 96.0) {
+        // Keep alpine peak vertex color clean neutral rock-grey so the Pass 5 world-space snow & slate shader reads crisply
+        tmp.lerp(colPeak, smoothstep(96.0, 175.0, y) * 0.85);
       }
     }
 
@@ -147,31 +167,37 @@ function buildRoadRibbon(
   heightLift: number,
   camberHeight: number,
   material: THREE.Material,
+  style: OuterRoadStyle,
 ): THREE.Mesh {
-  const crossSegs = 6;
+  // High-resolution 22-column cross-section so 3D churned mud berms, mounds & sunken uneven hollows sculpt physically!
+  const crossSegs = 22;
   const cols = crossSegs + 1;
   const rows = lengthSegments + 1;
 
   const positions = new Float32Array(rows * cols * 3);
   const uvs = new Float32Array(rows * cols * 2);
+  const roadProfiles = new Float32Array(rows * cols * 4);
   const indices: number[] = [];
 
   for (let i = 0; i < rows; i++) {
     const t = i / lengthSegments;
     const { x, z, nx, nz } = samplePoint(t);
+    // Lock width strictly near the gate thresholds (t < 0.04 or t > 0.96), vary organically everywhere else
+    const endCalm = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.95, 1.0, t));
+    const { leftScale, rightScale } = sampleOuterRoadWidthScale(x, z, style);
+    const effLeft = 1.0 + (leftScale - 1.0) * endCalm;
+    const effRight = 1.0 + (rightScale - 1.0) * endCalm;
 
     for (let j = 0; j < cols; j++) {
       const u = j / crossSegs;
-      const lateral = (u - 0.5) * width;
+      const signed = (u - 0.5) * 2.0; // -1..+1
+      const halfSpan = (signed < 0 ? effLeft : effRight) * (width * 0.5);
+      const lateral = signed * halfSpan;
       const vx = x + nx * lateral;
       const vz = z + nz * lateral;
 
-      const edgeU = Math.abs(u - 0.5) * 2;
-      const crown = camberHeight * (1.0 - edgeU * edgeU);
-      const rut =
-        Math.exp(-Math.pow((u - 0.3) / 0.08, 2)) +
-        Math.exp(-Math.pow((u - 0.7) / 0.08, 2));
-      const vy = getGroundY(vx, vz) + heightLift + crown - rut * 0.025;
+      const prof = sampleOuterRoadProfile(vx, vz, u, camberHeight, style);
+      const vy = getGroundY(vx, vz) + heightLift + prof.deltaY;
 
       const idx = i * cols + j;
       positions[idx * 3] = vx;
@@ -180,6 +206,11 @@ function buildRoadRibbon(
 
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = t;
+
+      roadProfiles[idx * 4] = u;
+      roadProfiles[idx * 4 + 1] = prof.mudHeightNorm;
+      roadProfiles[idx * 4 + 2] = prof.waterTable;
+      roadProfiles[idx * 4 + 3] = style.archetypeId;
     }
   }
 
@@ -198,6 +229,7 @@ function buildRoadRibbon(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('aRoadProfile', new THREE.BufferAttribute(roadProfiles, 4));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -209,17 +241,94 @@ function buildRoadRibbon(
 }
 
 /**
- * Pass 4.5 Wall-to-Wall Reflective South Canyon River (-42.0m) + 1 InstancedMesh Canyon Mist (saves 17 draw calls!)
+ * 1-draw-call natural mud-half-buried fieldstones tucked along the grassy outer verges
+ * (never placed like artificial stepping stones in the middle of the muddy wheel track!).
+ */
+function buildRoadWearStones(materials: WorldMaterialBank): THREE.InstancedMesh {
+  const rng = createPRNG(60417);
+  const stoneGeo = new THREE.DodecahedronGeometry(0.32, 0);
+  stoneGeo.scale(1.25, 0.42, 0.92);
+  const placements: Array<{ x: number; y: number; z: number; rx: number; ry: number; rz: number; sx: number; sy: number; sz: number; tint: number }> = [];
+
+  // Half-buried fieldstones along West Approach muddy verge shoulders
+  for (let i = 0; i < 28; i++) {
+    const t = Math.pow(rng(), 1.25);
+    const x = WEST_ROAD_END_X - 6 - t * 310;
+    const roadZ = getWestRoadZ(x);
+    const slope = getWestRoadSlope(x);
+    const latOffset = (rng() < 0.5 ? -1 : 1) * (2.85 + rng() * 1.15);
+    const z = roadZ + latOffset;
+    const y = getGroundY(x, z) + 0.04;
+    placements.push({
+      x,
+      y,
+      z,
+      rx: (rng() - 0.5) * 0.25,
+      ry: Math.atan(slope) + rng() * Math.PI,
+      rz: (rng() - 0.5) * 0.25,
+      sx: 0.55 + rng() * 0.85,
+      sy: 0.65 + rng() * 0.55,
+      sz: 0.55 + rng() * 0.85,
+      tint: 0.65 + rng() * 0.25,
+    });
+  }
+
+  // Half-buried fieldstones along East Exit muddy verge shoulders
+  for (let i = 0; i < 28; i++) {
+    const t = Math.pow(rng(), 1.2);
+    const x = EAST_ROAD_START_X + 6 + t * 360;
+    const roadZ = getEastRoadZ(x);
+    const slope = getEastRoadSlope(x);
+    const latOffset = (rng() < 0.5 ? -1 : 1) * (2.85 + rng() * 1.15);
+    const z = roadZ + latOffset;
+    const y = getGroundY(x, z) + 0.04;
+    placements.push({
+      x,
+      y,
+      z,
+      rx: (rng() - 0.5) * 0.25,
+      ry: Math.atan(slope) + rng() * Math.PI,
+      rz: (rng() - 0.5) * 0.25,
+      sx: 0.55 + rng() * 0.85,
+      sy: 0.65 + rng() * 0.55,
+      sz: 0.55 + rng() * 0.85,
+      tint: 0.72 + rng() * 0.25,
+    });
+  }
+
+  const inst = new THREE.InstancedMesh(stoneGeo, materials.limestoneCliff, placements.length);
+  inst.name = 'ROAD_WEAR_STONES_INSTANCED';
+  inst.castShadow = false;
+  inst.receiveShadow = true;
+
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  placements.forEach((p, idx) => {
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(p.rx, p.ry, p.rz);
+    dummy.scale.set(p.sx, p.sy, p.sz);
+    dummy.updateMatrix();
+    inst.setMatrixAt(idx, dummy.matrix);
+    color.setRGB(p.tint * 0.82, p.tint * 0.76, p.tint * 0.66);
+    inst.setColorAt(idx, color);
+  });
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  inst.computeBoundingSphere();
+  return inst;
+}
+
+/**
+ * Pass 5 Fast-Flowing Wall-to-Wall South Canyon River (-30.0m, +Y upward normals, zero opaque canyon floor fog).
  */
 function buildSouthCanyonRiver(materials: WorldMaterialBank): {
   riverMesh: THREE.Mesh;
-  mistInstanced: THREE.InstancedMesh;
   updateMist: (elapsedSec: number) => void;
 } {
   const startX = -350;
   const endX = 735;
-  const segs = 180;
-  const cols = 13;
+  const segs = 200;
+  const cols = 15;
   const positions = new Float32Array((segs + 1) * cols * 3);
   const uvs = new Float32Array((segs + 1) * cols * 2);
   const indices: number[] = [];
@@ -228,8 +337,8 @@ function buildSouthCanyonRiver(materials: WorldMaterialBank): {
     const t = i / segs;
     const x = startX + (endX - startX) * t;
     const cz = getCanyonCenterZ(x);
-    // Span wall-to-wall (+18% tuck into limestone banks) so there is zero dry gap between water & cliffs
-    const halfW = getCanyonHalfWidth(x) * 1.18;
+    // Span wall-to-wall (+24% tuck into limestone canyon banks at y = -30.0m) with zero dry edge gaps
+    const halfW = getCanyonHalfWidth(x) * 1.24;
 
     for (let j = 0; j < cols; j++) {
       const u = j / (cols - 1);
@@ -250,8 +359,9 @@ function buildSouthCanyonRiver(materials: WorldMaterialBank): {
       const b = a + 1;
       const c = (i + 1) * cols + j;
       const d = c + 1;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
+      // Winding (a, b, c) & (b, d, c) guarantees (b - a) x (c - a) = (0, 0, +dz) x (+dx, 0, 0) = +Y upward normals!
+      indices.push(a, b, c);
+      indices.push(b, d, c);
     }
   }
 
@@ -264,81 +374,140 @@ function buildSouthCanyonRiver(materials: WorldMaterialBank): {
   const riverMesh = new THREE.Mesh(geo, materials.riverWater);
   riverMesh.name = 'SOUTH_CANYON_RIVER';
   riverMesh.receiveShadow = true;
+  riverMesh.castShadow = false;
 
-  // Instanced soft rising river canyon mist sprites (1 draw call total, excluded from Blender .glb)
-  const mistCanvas = document.createElement('canvas');
-  mistCanvas.width = 128;
-  mistCanvas.height = 128;
-  const mCtx = mistCanvas.getContext('2d')!;
-  const grad = mCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(210, 222, 228, 0.34)');
-  grad.addColorStop(0.55, 'rgba(182, 198, 210, 0.14)');
-  grad.addColorStop(1, 'rgba(165, 180, 192, 0.0)');
-  mCtx.fillStyle = grad;
-  mCtx.fillRect(0, 0, 128, 128);
-  const mistTex = new THREE.CanvasTexture(mistCanvas);
-  mistTex.colorSpace = THREE.SRGBColorSpace;
-
-  const mistMat = new THREE.MeshBasicMaterial({
-    map: mistTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.48,
-    side: THREE.DoubleSide,
-  });
-
-  const mistCount = 22;
-  const mistGeo = new THREE.PlaneGeometry(58, 24);
-  const mistInstanced = new THREE.InstancedMesh(mistGeo, mistMat, mistCount);
-  mistInstanced.name = 'CANYON_MIST_INSTANCED';
-  mistInstanced.userData.excludeFromGlbExport = true;
-  mistInstanced.castShadow = false;
-  mistInstanced.receiveShadow = false;
-
-  const mistData: Array<{
-    baseX: number;
-    y: number;
-    z: number;
-    rotY: number;
-    phase: number;
-    scale: number;
-  }> = [];
-  const rng = createPRNG(3031);
-  const dummy = new THREE.Object3D();
-  for (let k = 0; k < mistCount; k++) {
-    const mx = -210 + k * 36 + (rng() - 0.5) * 14;
-    const mz = getCanyonCenterZ(mx) + (rng() - 0.5) * 20;
-    const my = RIVER_WATER_Y + 7 + rng() * 17;
-    const rotY = (rng() - 0.5) * 0.9;
-    const phase = rng() * Math.PI * 2;
-    const scale = 0.85 + rng() * 0.45;
-    mistData.push({ baseX: mx, y: my, z: mz, rotY, phase, scale });
-    dummy.position.set(mx, my, mz);
-    dummy.rotation.set(0, rotY, 0);
-    dummy.scale.setScalar(scale);
-    dummy.updateMatrix();
-    mistInstanced.setMatrixAt(k, dummy.matrix);
-  }
-  mistInstanced.instanceMatrix.needsUpdate = true;
-  mistInstanced.computeBoundingSphere();
-
-  const updateMist = (elapsedSec: number): void => {
-    for (let k = 0; k < mistCount; k++) {
-      const d = mistData[k];
-      dummy.position.set(
-        d.baseX + Math.sin(elapsedSec * 0.12 + d.phase) * 9.0,
-        d.y + Math.cos(elapsedSec * 0.18 + d.phase) * 1.4,
-        d.z,
-      );
-      dummy.rotation.set(0, d.rotY, 0);
-      dummy.scale.setScalar(d.scale);
-      dummy.updateMatrix();
-      mistInstanced.setMatrixAt(k, dummy.matrix);
-    }
-    mistInstanced.instanceMatrix.needsUpdate = true;
+  // Pass 5 removes opaque canyon floor fog clouds so the rushing y = -30m river reads crystal clear
+  const updateMist = (_elapsedSec: number): void => {
+    void _elapsedSec;
   };
 
-  return { riverMesh, mistInstanced, updateMist };
+  return { riverMesh, updateMist };
+}
+
+/**
+ * Pass 5.2 Distant East Escape Valley River (1 draw call, y = -6.2m).
+ * Meanders across Band 2 (x ≈ 795m) glinting in the low East sunset below the elevated highway.
+ */
+function buildEastValleyDistantRiver(materials: WorldMaterialBank): THREE.Mesh {
+  const segs = 72;
+  const cols = 7;
+  const zMin = -460;
+  const zMax = 440;
+  const waterY = -6.2;
+
+  const positions = new Float32Array((segs + 1) * cols * 3);
+  const uvs = new Float32Array((segs + 1) * cols * 2);
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = zMin + (zMax - zMin) * t;
+    const cx = 795.0 + Math.sin(z * 0.0082) * 44.0 + Math.cos(z * 0.019) * 16.0;
+    const halfW = 36.0 + Math.sin(z * 0.014 + 0.8) * 6.0;
+
+    for (let j = 0; j < cols; j++) {
+      const u = j / (cols - 1);
+      // Sweep from +X to -X across j so (b - a) x (c - a) = (-dx, 0, 0) x (0, 0, +dz) = +Y upward!
+      const x = cx + (0.5 - u) * halfW * 2;
+      const idx = i * cols + j;
+      positions[idx * 3] = x;
+      positions[idx * 3 + 1] = waterY;
+      positions[idx * 3 + 2] = z;
+
+      uvs[idx * 2] = t;
+      uvs[idx * 2 + 1] = u;
+    }
+  }
+
+  for (let i = 0; i < segs; i++) {
+    for (let j = 0; j < cols - 1; j++) {
+      const a = i * cols + j;
+      const b = a + 1;
+      const c = (i + 1) * cols + j;
+      const d = c + 1;
+      indices.push(a, b, c);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const mesh = new THREE.Mesh(geo, materials.riverWater);
+  mesh.name = 'EAST_VALLEY_DISTANT_RIVER';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+/**
+ * Pass 5 Instanced Emerging River Boulders (1 draw call, 16 boulders aligned 1:1 with RIVER_BOULDER_WAKES).
+ * Each boulder roots deeply into the -43m carved riverbed and breaks through the y = -30m rushing rapids.
+ */
+function buildRiverBoulders(materials: WorldMaterialBank): THREE.InstancedMesh {
+  const rawGeo = new THREE.IcosahedronGeometry(1.0, 2);
+  const pos = rawGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    let vx = pos.getX(i);
+    let vy = pos.getY(i);
+    let vz = pos.getZ(i);
+
+    const n1 = fbm2D(vx * 1.4 + 2.3, vz * 1.4 + vy * 1.2 - 1.1, 3, 6211);
+    const n2 = fbm2D(vx * 2.9 - 4.7, vy * 2.4 + vz * 2.1, 2, 9137);
+    // Flatten crown slightly like river-scoured granite while keeping craggy fractured sides
+    const crownFlatten = vy > 0.35 ? 0.84 : 1.0;
+    const radialScale = 0.84 + n1 * 0.34 + (n2 - 0.5) * 0.14;
+    vx *= radialScale;
+    vz *= radialScale * 0.92;
+    vy = vy * crownFlatten * (0.9 + n1 * 0.22);
+    pos.setXYZ(i, vx, vy, vz);
+  }
+  const boulderGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+  rawGeo.dispose();
+  boulderGeo.computeVertexNormals();
+
+  const inst = new THREE.InstancedMesh(
+    boulderGeo,
+    materials.limestoneCliff,
+    RIVER_BOULDER_WAKES.length,
+  );
+  inst.name = 'SOUTH_CANYON_RIVER_BOULDERS';
+  inst.castShadow = true;
+  inst.receiveShadow = true;
+
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  const rng = createPRNG(9527);
+
+  for (let i = 0; i < RIVER_BOULDER_WAKES.length; i++) {
+    const b = RIVER_BOULDER_WAKES[i];
+    const bedY = Math.min(getGroundY(b.x, b.z) - 1.2, RIVER_WATER_Y - 8.5);
+    const topY = RIVER_WATER_Y + b.heightAboveWater;
+    const halfH = Math.max(3.5, (topY - bedY) * 0.54);
+    const centerY = topY - halfH * 0.88;
+
+    dummy.position.set(b.x, centerY, b.z);
+    dummy.rotation.set(
+      (rng() - 0.5) * 0.16,
+      b.rotY,
+      (rng() - 0.5) * 0.16,
+    );
+    dummy.scale.set(b.radius * 1.12, halfH, b.radius * 0.94);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+
+    // Wet dark slate-granite shading so emerging boulders contrast sharply against whitewater V-wakes
+    const shade = 0.54 + rng() * 0.22;
+    color.setRGB(shade * 0.88, shade * 0.94, shade * 1.0);
+    inst.setColorAt(i, color);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  inst.computeBoundingSphere();
+  return inst;
 }
 
 /**
@@ -366,7 +535,7 @@ function buildSteppedCanyonCliffLedges(materials: WorldMaterialBank): THREE.Inst
     vy += (n1 - 0.5) * (vy > 1.8 ? 0.55 : 1.05);
     pos.setXYZ(i, vx, vy, vz);
   }
-  const ledgeGeo = rawGeo.toNonIndexed();
+  const ledgeGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
   rawGeo.dispose();
   ledgeGeo.computeVertexNormals();
 
@@ -405,7 +574,7 @@ function buildSteppedCanyonCliffLedges(materials: WorldMaterialBank): THREE.Inst
         if (Math.hypot(lx - 24.0, lz - 181.5) < 10.5) continue; // Clear of Horn Rig timber tower
 
         const gy = getGroundY(lx, lz);
-        if (gy > -2.5 || gy < -41.5) continue;
+        if (gy > -2.5 || gy < RIVER_WATER_Y - 1.5) continue;
 
         const sx = 0.85 + rng() * 1.45;
         const sy = 0.85 + rng() * 1.35;
@@ -506,6 +675,58 @@ function buildApproachLandmarks(materials: WorldMaterialBank): THREE.Group {
     group.add(stoneGroup);
   }
 
+  // 3 East Escape Highway stone milestones aligned to the sweeping road curve
+  const eastMilestoneXs = [260, 480, 740];
+  for (let i = 0; i < eastMilestoneXs.length; i++) {
+    const mx = eastMilestoneXs[i];
+    const side = i % 2 === 0 ? -1 : 1;
+    const mz = getEastRoadZ(mx) + side * 4.3;
+
+    const stoneGroup = new THREE.Group();
+    stoneGroup.name = `EAST_MILESTONE_0${i + 1}`;
+
+    const plinth = new THREE.Mesh(
+      new RoundedBoxGeometry(0.68, 0.36, 0.52, 2, 0.04),
+      materials.fortressStoneDark,
+    );
+    plinth.position.y = 0.18;
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    stoneGroup.add(plinth);
+
+    const shaft = new THREE.Mesh(
+      new RoundedBoxGeometry(0.46, 0.86, 0.32, 3, 0.06),
+      materials.fortressStone,
+    );
+    shaft.position.y = 0.72;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    stoneGroup.add(shaft);
+
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.22, 0.18, 8),
+      materials.fortressStone,
+    );
+    cap.position.y = 1.18;
+    cap.scale.set(1.2, 1, 0.85);
+    cap.castShadow = true;
+    stoneGroup.add(cap);
+
+    stoneGroup.rotation.y = Math.atan(getEastRoadSlope(mx));
+    placeOnGround(stoneGroup, mx, mz, 0.15);
+
+    const box = new THREE.Box3().setFromObject(stoneGroup);
+    registerSolidFootprint({
+      id: `east_milestone_${i + 1}`,
+      name: stoneGroup.name,
+      box,
+      category: 'prop',
+      embedDepth: 0.15,
+    });
+
+    group.add(stoneGroup);
+  }
+
   const postXs: Array<{ x: number; z: number; yaw: number }> = [];
   for (let wx = -540; wx <= -215; wx += 45) {
     const side = Math.abs(wx) % 90 === 0 ? 1 : -1;
@@ -515,12 +736,12 @@ function buildApproachLandmarks(materials: WorldMaterialBank): THREE.Group {
       yaw: Math.atan(getWestRoadSlope(wx)),
     });
   }
-  for (let ex = 210; ex <= 900; ex += 90) {
+  for (let ex = 210; ex <= 1020; ex += 90) {
     const side = ex % 180 === 0 ? 1 : -1;
     postXs.push({
       x: ex,
-      z: side * 4.3,
-      yaw: 0,
+      z: getEastRoadZ(ex) + side * 4.35,
+      yaw: Math.atan(getEastRoadSlope(ex)),
     });
   }
 
@@ -590,13 +811,14 @@ export function buildMacroTerrainAndRoads(
   // 1. Continuous 1.6km+ Highland Valley Basin + 48m South River Canyon + Mountain Rim
   terrainGroup.add(buildHighlandTerrainMesh(materials));
 
-  // 2. Reflective Wall-to-Wall South River (-42.0m) + Instanced Canyon Mist + Dramatic Stepped Cliff Ledges
-  const { riverMesh, mistInstanced, updateMist } = buildSouthCanyonRiver(materials);
+  // 2. Fast-Flowing Wall-to-Wall South River (-30.0m) + 16 Emerging River Boulders + Stepped Cliff Ledges
+  const { riverMesh, updateMist } = buildSouthCanyonRiver(materials);
   terrainGroup.add(riverMesh);
-  terrainGroup.add(mistInstanced);
+  terrainGroup.add(buildEastValleyDistantRiver(materials));
+  terrainGroup.add(buildRiverBoulders(materials));
   terrainGroup.add(buildSteppedCanyonCliffLedges(materials));
 
-  // 3. West Forest Approach Road (400m winding worn-dirt track with +Y upward winding & gentle camber)
+  // 3. West Forest Approach Road (400m chaotic churned-mud country track with 3D uneven soil & random puddles)
   const westRoad = buildRoadRibbon(
     'WEST_APPROACH_ROAD',
     (t) => {
@@ -606,15 +828,16 @@ export function buildMacroTerrainAndRoads(
       const len = Math.hypot(1, dzdx);
       return { x, z, nx: -dzdx / len, nz: 1 / len };
     },
-    190,
-    ROAD_WIDTH + 1.0,
-    0.16,
-    0.10,
+    260,
+    ROAD_WIDTH + 1.45,
+    0.22,
+    0.09,
     materials.approachRoad,
+    OUTER_ROAD_STYLES.west_forest,
   );
   terrainGroup.add(westRoad);
 
-  // 4. South Cliffside Trail
+  // 4. South Cliffside Trail (narrow damp rocky-slate footpath hugging the canyon rim)
   const southTrail = buildRoadRibbon(
     'SOUTH_CLIFF_TRAIL',
     (t) => {
@@ -630,28 +853,36 @@ export function buildMacroTerrainAndRoads(
       const len = Math.hypot(dx, dz) || 1;
       return { x, z, nx: -dz / len, nz: dx / len };
     },
-    96,
-    3.0,
-    0.14,
+    120,
+    3.2,
+    0.16,
     0.06,
     materials.exitRoad,
+    OUTER_ROAD_STYLES.south_trail,
   );
   terrainGroup.add(southTrail);
 
-  // 5. East Exit Road
+  // 5. East Exit Road (organic meandering rural muddy field track with irregular puddles & rough dry stretches)
   const eastRoad = buildRoadRibbon(
     'EAST_EXIT_ROAD',
     (t) => {
       const x = EAST_ROAD_START_X - 6 + (EAST_ROAD_END_X - (EAST_ROAD_START_X - 6)) * t;
-      return { x, z: 0, nx: 0, nz: 1 };
+      const z = getEastRoadZ(x);
+      const dzdx = getEastRoadSlope(x);
+      const len = Math.hypot(1, dzdx);
+      return { x, z, nx: -dzdx / len, nz: 1 / len };
     },
-    160,
-    ROAD_WIDTH + 0.8,
-    0.16,
-    0.09,
+    260,
+    ROAD_WIDTH + 1.35,
+    0.22,
+    0.08,
     materials.exitRoad,
+    OUTER_ROAD_STYLES.east_causeway,
   );
   terrainGroup.add(eastRoad);
+
+  // 5b. Embedded half-sunk weathered flagstones & muddy shoulder stones (1 draw call)
+  terrainGroup.add(buildRoadWearStones(materials));
 
   // 6. Milestones & Road Boundary Posts
   terrainGroup.add(buildApproachLandmarks(materials));

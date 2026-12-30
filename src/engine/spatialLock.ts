@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fbm2D, ridgedFbm2D } from './prng';
+import { getEastRoadZ } from '../world/roadProfile';
 
 /**
  * Spatial Lock & Analytical World Topology for "A Very Polite City"
@@ -15,13 +16,13 @@ export const TOWER_HEIGHT = 36.0;
 export const SPIKE_LENGTH = 4.0;
 export const SPIKE_LEDGE_Y = 29.5;
 export const APRON_CLEAR_WIDTH = 25.0; // x = -185m to -160m tree-free grass apron
-export const CANYON_DEPTH = 48.0; // Deep riverbed carved cleanly below -42.0m reflective river surface
-export const RIVER_WATER_Y = -42.0;
+export const CANYON_DEPTH = 43.2; // Deep riverbed carved safely at -40m..-45m beneath -30.0m rushing river
+export const RIVER_WATER_Y = -30.0;
 
 export const WEST_ROAD_START_X = -560.0;
 export const WEST_ROAD_END_X = -160.0;
 export const EAST_ROAD_START_X = 160.0;
-export const EAST_ROAD_END_X = 960.0;
+export const EAST_ROAD_END_X = 1080.0;
 export const ROAD_WIDTH = 5.5;
 export const MAX_TOWN_SKYLINE_M = 15.0;
 export const MAIN_AVENUE_LANE_HALF_WIDTH = 4.5; // True 9.0m driving width (+ 1.5m raised sidewalks each side)
@@ -296,26 +297,70 @@ export function getGroundY(x: number, z: number): number {
     }
   }
 
-  // 4. East Sunset Exit Road (dead-straight 800m corridor, flat ±60m barren horizon)
-  if (x > 158 && x < 1020) {
-    const absZ = Math.abs(z);
-    const eastCorridorFlat = 1.0 - smoothstep(42, 85, absZ);
-    y *= 1.0 - eastCorridorFlat * 0.88;
-    if (absZ < 8.5) {
-      const roadBlend = 1.0 - smoothstep(2.75, 7.5, absZ);
-      const u = Math.min(1, absZ / 2.75);
-      const crown = absZ < 2.75 ? 0.1 * (1 - u * u) : 0;
-      y = y * (1 - roadBlend) + crown * roadBlend;
+  // 4. Pass 5.2 Cinema-Grade East Escape Horizon (Band 1 foothills, Band 2 sunlit valley river basin, smooth curving highway)
+  if (x > 158 && x < 1760) {
+    const eastRoadZ = getEastRoadZ(Math.min(x, EAST_ROAD_END_X));
+    const absDz = Math.abs(z - eastRoadZ);
+
+    // Keep the immediate +-48m valley corridor gently open near the road, rising into soft rolling foothills beyond
+    const eastCorridorFlat = 1.0 - smoothstep(32, 82, absDz);
+    y *= 1.0 - eastCorridorFlat * 0.82;
+
+    // Band 1 (x = 190..620): gentle rolling sunlit green-gold foothills flanking the road beyond +-28m
+    if (x > 185 && x < 680 && absDz > 24) {
+      const band1Env = smoothstep(185, 310, x) * (1.0 - smoothstep(540, 680, x));
+      const sideRise = smoothstep(24, 155, absDz);
+      const foothillWave =
+        fbm2D(x * 0.0052 + 1.7, z * 0.0052 - 2.4, 3, 5201) * 20.0 +
+        fbm2D(x * 0.014, z * 0.014, 2, 5209) * 4.2;
+      y += foothillWave * band1Env * sideRise;
+    }
+
+    // Band 2 (x = 580..980): wide mist-softened eastern valley basin
+    if (x > 560 && x < 1040) {
+      const basinEnv = smoothstep(560, 690, x) * (1.0 - smoothstep(910, 1040, x));
+      const roadBridgeShield = smoothstep(16, 44, absDz);
+      y -= 5.4 * basinEnv * roadBridgeShield;
+    }
+
+    // Smoothly benched East Escape highway bed along getEastRoadZ(x) out to x = 1100m
+    if (x < 1120 && absDz < 10.5) {
+      const roadBlend = 1.0 - smoothstep(3.0, 9.5, absDz);
+      const u = Math.min(1, absDz / 3.0);
+      const crown = absDz < 3.0 ? 0.1 * (1 - u * u) : 0;
+      // Gentle scenic rolling elevation along the eastern highway (stays cleanly above the -6.2m valley river)
+      const roadProfileY =
+        Math.sin((x - 160) * 0.0055) * 1.15 * smoothstep(175, 290, x) * (1.0 - smoothstep(940, 1110, x)) +
+        crown;
+      y = y * (1 - roadBlend) + roadProfileY * roadBlend;
     }
   }
 
-  // 5. Distant Highland Mountain Rim (r = 680m to 1250m, height +180m to +280m)
+  // 5. Distant Highland Mountain Rim + Pass 5.2 Band 3 East Snow-Capped Alpine Sunset Saddle
   const radialDist = Math.hypot(x, z);
   if (radialDist > 520) {
     const rimT = smoothstep(540, 1020, radialDist);
-    // Keep the East Exit sunset corridor open (lower distant saddle along +X)
-    const eastOpenMask =
-      x > 180 ? 1.0 - 0.84 * (1.0 - smoothstep(65, 290, Math.abs(z))) : 1.0;
+    // Keep the East Escape valley open through Band 1 & 2, then rise into layered alpine peaks in Band 3 (x > 1000)
+    const eastRoadZ = x > 180 ? getEastRoadZ(Math.min(x, EAST_ROAD_END_X)) : 0;
+    const eastRoadClear =
+      x > 180 && x < 1260
+        ? (1.0 - smoothstep(26, 145, Math.abs(z - eastRoadZ))) * (1.0 - smoothstep(1060, 1260, x))
+        : 0.0;
+    const eastValleyBasinClear =
+      x > 520 && x < 1120
+        ? smoothstep(520, 660, x) *
+          (1.0 - smoothstep(940, 1120, x)) *
+          (1.0 - smoothstep(260, 440, Math.abs(z)))
+        : 0.0;
+    // Keep the entire central East Escape sightline (|z| < 260m) wide open all the way to Band 3 (no mid-valley wall hump!)
+    const eastCentralSightlineClear =
+      x > 180 ? 1.0 - smoothstep(110, 320, Math.abs(z)) : 0.0;
+    const eastCorridorMask =
+      x > 180
+        ? (1.0 - 0.96 * eastCentralSightlineClear) *
+          (1.0 - eastRoadClear) *
+          (1.0 - eastValleyBasinClear * 0.92)
+        : 1.0;
     // Keep canyon outlet open along SE river channel
     const canyonZ = getCanyonCenterZ(x);
     const riverPassMask =
@@ -323,8 +368,40 @@ export function getGroundY(x: number, z: number): number {
 
     const ridge = ridgedFbm2D(x * 0.0024, z * 0.0024, 5, 9103);
     const secondary = fbm2D(x * 0.006, z * 0.006, 3, 5219);
-    const mtnHeight = (155 + ridge * 135 + secondary * 35) * rimT * rimT * eastOpenMask * riverPassMask;
+    const mtnHeight = (155 + ridge * 135 + secondary * 35) * rimT * rimT * eastCorridorMask * riverPassMask;
     y += mtnHeight;
+
+    // Sculpt a graceful low central sunset saddle along +X (x > 1140, |z| < 320) framed by towering flanking snow peaks
+    if (x > 1100) {
+      const band3T = smoothstep(1100, 1520, x);
+      const saddleCenterMask = 1.0 - smoothstep(130, 390, Math.abs(z));
+      // Graceful ~36..54m horizon silhouette saddle (~2 deg elevation) well below the ~7.6 deg East sunset solar disc
+      const saddleTargetY = 34.0 + ridge * 16.0 + secondary * 6.0;
+      const saddleBlend = band3T * saddleCenterMask * 0.95;
+      y = y * (1.0 - saddleBlend) + saddleTargetY * saddleBlend;
+
+      // Boost flanking North & South alpine peaks (|z| = 240..760) to crisp 155..265m snow-capped silhouettes framing the sunset
+      const flankMask = smoothstep(195, 380, Math.abs(z)) * (1.0 - smoothstep(720, 960, Math.abs(z)));
+      if (flankMask > 0.01) {
+        const peakBoost = (62.0 + ridge * 84.0) * band3T * flankMask;
+        y += peakBoost;
+      }
+    }
+  }
+
+  // 5b. Pass 5.2 Band 2 Meandering East Valley River Channel (carved post-rim so y = -6.2m river shines cleanly!)
+  if (x > 640 && x < 950 && Math.abs(z) < 465) {
+    const eastRoadZ = getEastRoadZ(Math.min(x, EAST_ROAD_END_X));
+    const absDz = Math.abs(z - eastRoadZ);
+    const roadBridgeShield = smoothstep(16, 44, absDz);
+    const valleyRiverX = 795.0 + Math.sin(z * 0.0082) * 44.0 + Math.cos(z * 0.019) * 16.0;
+    const distToValleyRiver = Math.abs(x - valleyRiverX);
+    if (distToValleyRiver < 56.0) {
+      const zEndFade = 1.0 - smoothstep(380, 460, Math.abs(z));
+      const channelCut = (1.0 - smoothstep(18.0, 54.0, distToValleyRiver)) * roadBridgeShield * zEndFade;
+      const targetBedY = -9.6 + (fbm2D(x * 0.04, z * 0.04, 2, 5233) - 0.5) * 0.8;
+      y = y * (1.0 - channelCut) + targetBedY * channelCut;
+    }
   }
 
   // 6. Naturalized South River Canyon Gorge (jagged lateral rims + stepped limestone cliff strata to -45m river)

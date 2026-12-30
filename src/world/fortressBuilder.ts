@@ -25,6 +25,7 @@ import {
 export interface FortressBuildResult {
   fortressGroup: THREE.Group;
   lanternLights: THREE.PointLight[];
+  setEastGateOpenFactor: (open01: number) => void;
 }
 
 export interface SpikeAuditSample {
@@ -121,14 +122,23 @@ function buildMassiveBarbedSpearGeometry(length: number): THREE.BufferGeometry {
   const q = new THREE.Quaternion();
   const euler = new THREE.Euler();
 
-  // 1. Heavy bolted forged-iron wall mounting bracket plate & socket collar at y = 0..0.45m
-  const bracketPlate = new THREE.BoxGeometry(0.46, 0.22, 0.46);
+  // 1. Heavy bolted forged-iron wall mounting bracket plate, beveled flange & riveted socket collar at y = 0..0.48m
+  const bracketPlate = new THREE.BoxGeometry(0.52, 0.24, 0.52);
   mat.makeTranslation(0, 0.08, 0);
   parts.push(normalizeGeometry(bracketPlate).applyMatrix4(mat));
   bracketPlate.dispose();
 
-  const socketCollar = new THREE.CylinderGeometry(0.16, 0.21, 0.46, 6);
-  mat.makeTranslation(0, 0.24, 0);
+  for (const rx of [-0.18, 0.18]) {
+    for (const rz of [-0.18, 0.18]) {
+      const boltHead = new THREE.BoxGeometry(0.08, 0.10, 0.08);
+      mat.makeTranslation(rx, 0.21, rz);
+      parts.push(normalizeGeometry(boltHead).applyMatrix4(mat));
+      boltHead.dispose();
+    }
+  }
+
+  const socketCollar = new THREE.CylinderGeometry(0.17, 0.23, 0.50, 6);
+  mat.makeTranslation(0, 0.26, 0);
   parts.push(normalizeGeometry(socketCollar).applyMatrix4(mat));
   socketCollar.dispose();
 
@@ -585,60 +595,362 @@ function buildWestGatehouse(
 }
 
 /**
- * East Exit Gate arched stone tunnel merged directly into fortressMerger (zero extra draw calls!).
+ * Permanent visible grounded Gate Guard Anchor marker flush on the town cobbles
+ * beside each gate archway (exportable in .glb, zero clipping).
+ */
+function buildGateGuardAnchor(
+  name: string,
+  materials: WorldMaterialBank,
+  x: number,
+  z: number,
+  facingYaw: number,
+): THREE.Group {
+  const anchor = new THREE.Group();
+  anchor.name = name;
+  anchor.position.set(x, 0, z);
+  anchor.rotation.y = facingYaw;
+  anchor.userData.anchorType = 'gate_guard';
+  anchor.userData.groundY = 0;
+
+  const temp = new THREE.Group();
+  // Low beveled dark-stone plinth pad (y = 0..0.04m)
+  const pad = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.62, 0.68, 0.04, 12),
+    materials.fortressStoneDark,
+  );
+  pad.position.y = 0.02;
+  temp.add(pad);
+
+  // Inlaid weathered brass guard medallion ring & forward-facing direction pointer (+Z in local anchor space)
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.48, 0.028, 6, 16),
+    materials.innKeyBrass,
+  );
+  ring.rotation.x = Math.PI * 0.5;
+  ring.position.y = 0.045;
+  temp.add(ring);
+
+  const chevron = new THREE.Mesh(
+    new THREE.ConeGeometry(0.16, 0.34, 3),
+    materials.innKeyBrass,
+  );
+  chevron.rotation.x = Math.PI * 0.5;
+  chevron.position.set(0, 0.048, 0.30);
+  temp.add(chevron);
+
+  const merger = new MaterialBucketMerger();
+  merger.addMeshParts(temp);
+  merger.flushInto(anchor, `${name}_MESH`, false, true);
+  return anchor;
+}
+
+/**
+ * Pass 5.2 Full Matching EAST_GATEHOUSE directly opposite West Gatehouse (x = +160m, z = 0):
+ * - Twin buttressed 33.5m watchtowers, arched vaulted stone passage & crenellated parapet
+ * - Animated EAST_GATE_PORTCULLIS + double arched oak EAST_GATE_TIMBER_DOORS
+ *   (swung WIDE OPEN in Sunset Exit / Daytime; bolted shut in Dusk / Night)
+ * - Warm 2800K iron wall lanterns (inner & outer faces)
+ * - Recessed stone EAST_GUARD_BOOTH
+ * - Grounded ANCHOR_EAST_GATE_GUARD marker flush on the cobbles beside the archway
  */
 function buildEastExitGate(
   materials: WorldMaterialBank,
   lanternLights: THREE.PointLight[],
   fortressMerger: MaterialBucketMerger,
-  lightParent: THREE.Object3D,
-): void {
-  const g = new THREE.Group();
-  const wallCenterX = TOWN_APOTHEM - WALL_THICKNESS * 0.5;
-  const outerFaceX = TOWN_APOTHEM;
-  const innerFaceX = WALL_INNER_APOTHEM;
+): {
+  eastGateGroup: THREE.Group;
+  setEastGateOpenFactor: (open01: number) => void;
+} {
+  const eastGateGroup = new THREE.Group();
+  eastGateGroup.name = 'EAST_GATEHOUSE';
+
+  const wallCenterX = TOWN_APOTHEM - WALL_THICKNESS * 0.5; // +155.75
+  const outerFaceX = TOWN_APOTHEM; // +160.0
+  const innerFaceX = WALL_INNER_APOTHEM; // +151.5
+
+  // 1. Twin flanking 33.5m buttressed gatehouse watchtowers + vaulted stone passage + arch voussoirs
+  const masonTemp = new THREE.Group();
+  const pierDepthX = WALL_THICKNESS + 3.8;
+  const pierWidthZ = 6.2;
+  const pierHeight = 33.5;
 
   for (const side of [-1, 1]) {
-    const pilaster = new THREE.Mesh(
-      new RoundedBoxGeometry(WALL_THICKNESS + 2.4, 31.8, 4.4, 1, 0.12),
+    const pierZ = side * 9.8;
+    const shaft = new THREE.Mesh(
+      new RoundedBoxGeometry(pierDepthX, pierHeight + 1.5, pierWidthZ, 2, 0.14),
       materials.fortressStone,
     );
-    pilaster.position.set(wallCenterX, 15.2, side * 6.4);
-    g.add(pilaster);
-  }
+    shaft.position.set(wallCenterX + 0.5, (pierHeight - 1.5) * 0.5, pierZ);
+    masonTemp.add(shaft);
 
-  const overH = WALL_HEIGHT - 6.8;
-  const overBlock = new THREE.Mesh(
-    new THREE.BoxGeometry(WALL_THICKNESS + 0.4, overH, 9.2),
-    materials.fortressStone,
-  );
-  overBlock.position.set(wallCenterX, 6.8 + overH * 0.5, 0);
-  g.add(overBlock);
+    const plinth = new THREE.Mesh(
+      new RoundedBoxGeometry(pierDepthX + 0.7, 5.2, pierWidthZ + 0.7, 2, 0.1),
+      materials.fortressStoneDark,
+    );
+    plinth.position.set(wallCenterX + 0.5, 1.8, pierZ);
+    masonTemp.add(plinth);
 
-  const archR = 4.2;
-  for (const fx of [outerFaceX + 0.35, innerFaceX - 0.35]) {
-    for (let i = 0; i < 11; i++) {
-      const ang = ((i + 0.5) / 11) * Math.PI;
-      const vMesh = new THREE.Mesh(
-        new RoundedBoxGeometry(0.85, 0.85, 0.9, 1, 0.05),
-        materials.fortressStoneDark,
-      );
-      vMesh.position.set(fx, 4.9 + Math.sin(ang) * 2.0, Math.cos(ang) * archR);
-      vMesh.rotation.x = ang - Math.PI * 0.5;
-      g.add(vMesh);
+    const crown = new THREE.Mesh(
+      new RoundedBoxGeometry(pierDepthX + 0.9, 1.3, pierWidthZ + 0.9, 2, 0.08),
+      materials.fortressStoneDark,
+    );
+    crown.position.set(wallCenterX + 0.5, pierHeight - 0.4, pierZ);
+    masonTemp.add(crown);
+
+    // Outer stepped stone buttress framing the East Escape road silhouette
+    const buttress = new THREE.Mesh(
+      new RoundedBoxGeometry(1.6, 22.0, 2.0, 1, 0.08),
+      materials.fortressStoneDark,
+    );
+    buttress.position.set(outerFaceX + 2.55, 10.5, pierZ);
+    masonTemp.add(buttress);
+
+    for (let mz = -2.2; mz <= 2.25; mz += 2.2) {
+      for (const mx of [-pierDepthX * 0.44, pierDepthX * 0.44]) {
+        const merlon = new THREE.Mesh(
+          new THREE.BoxGeometry(1.1, 1.5, 1.2),
+          materials.fortressStone,
+        );
+        merlon.position.set(wallCenterX + 0.5 + mx, pierHeight + 0.95, pierZ + mz);
+        masonTemp.add(merlon);
+      }
     }
   }
-  fortressMerger.addMeshParts(g);
 
+  // Vaulted upper stone bridge over the 11.0m × 7.5m East Exit archway
+  const overGateH = WALL_HEIGHT - 7.5;
+  const overGate = new THREE.Mesh(
+    new THREE.BoxGeometry(WALL_THICKNESS + 0.4, overGateH, 13.6),
+    materials.fortressStone,
+  );
+  overGate.position.set(wallCenterX, 7.5 + overGateH * 0.5, 0);
+  masonTemp.add(overGate);
+
+  const archSpan = 11.0;
+  const springY = 5.4;
+  const archRadius = archSpan * 0.5;
+  const voussoirCount = 13;
+  for (const faceX of [outerFaceX + 0.35, innerFaceX - 0.35]) {
+    for (let i = 0; i < voussoirCount; i++) {
+      const t = (i + 0.5) / voussoirCount;
+      const ang = t * Math.PI;
+      const vz = Math.cos(ang) * archRadius;
+      const vy = springY + Math.sin(ang) * 2.25;
+      const vMesh = new THREE.Mesh(
+        new RoundedBoxGeometry(0.95, 0.95, 1.05, 1, 0.05),
+        materials.fortressStoneDark,
+      );
+      vMesh.position.set(faceX, vy, vz);
+      vMesh.rotation.x = ang - Math.PI * 0.5;
+      masonTemp.add(vMesh);
+    }
+  }
+
+  for (const side of [-1, 1]) {
+    const jamb = new THREE.Mesh(
+      new THREE.BoxGeometry(WALL_THICKNESS + 0.6, 7.5, 1.3),
+      materials.fortressStoneDark,
+    );
+    jamb.position.set(wallCenterX, 3.75, side * 6.15);
+    masonTemp.add(jamb);
+  }
+  fortressMerger.addMeshParts(masonTemp);
+
+  // 2. Animated EAST_GATE_PORTCULLIS (1 merged iron mesh — lifts cleanly into upper vault when open!)
+  const eastPortcullis = new THREE.Group();
+  eastPortcullis.name = 'EAST_GATE_PORTCULLIS';
+  const portMerger = new MaterialBucketMerger();
+  const portTemp = new THREE.Group();
+  const portX = outerFaceX - 1.35;
+
+  const barCount = 17;
+  const vBarGeo = new THREE.BoxGeometry(0.16, 7.45, 0.16);
+  const spikeTipGeo = new THREE.ConeGeometry(0.11, 0.42, 4);
+  for (let i = 0; i < barCount; i++) {
+    const bz = -5.2 + (i / (barCount - 1)) * 10.4;
+    const bar = new THREE.Mesh(vBarGeo, materials.rustedIron);
+    bar.position.set(portX, 3.82, bz);
+    portTemp.add(bar);
+
+    const tip = new THREE.Mesh(spikeTipGeo, materials.rustedIron);
+    tip.position.set(portX, 0.21, bz);
+    tip.rotation.x = Math.PI;
+    portTemp.add(tip);
+  }
+  const hBarGeo = new THREE.BoxGeometry(0.24, 0.24, 11.0);
+  for (const cy of [1.1, 2.55, 4.05, 5.55, 7.05]) {
+    const beam = new THREE.Mesh(hBarGeo, materials.rustedIron);
+    beam.position.set(portX, cy, 0);
+    portTemp.add(beam);
+  }
+  portMerger.addMeshParts(portTemp);
+  portMerger.flushInto(eastPortcullis, 'EAST_PORTCULLIS_IRON', true, true);
+  eastGateGroup.add(eastPortcullis);
+
+  // 3. Animated Double Arched Oak EAST_GATE_TIMBER_DOORS (swing WIDE OPEN along passage in Sunset/Daytime!)
+  const doorsGroup = new THREE.Group();
+  doorsGroup.name = 'EAST_GATE_TIMBER_DOORS';
+  eastGateGroup.add(doorsGroup);
+
+  const buildEastDoorLeaf = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.name = side < 0 ? 'EAST_GATE_DOOR_NORTH' : 'EAST_GATE_DOOR_SOUTH';
+    // Hinge sits flush at the inner gate jambs (z = ±5.45) so open doors fold neatly against the tunnel walls!
+    pivot.position.set(innerFaceX + 1.15, 0, side * 5.45);
+
+    const leafTemp = new THREE.Group();
+    const leafW = 5.42;
+    const leafH = 6.95;
+    const dirZ = -side; // extends from hinge (0) toward center (z = 0) when closed
+
+    const slab = new THREE.Mesh(
+      new RoundedBoxGeometry(0.28, leafH, leafW, 1, 0.04),
+      materials.barrelOak,
+    );
+    slab.position.set(0, leafH * 0.5, dirZ * leafW * 0.5);
+    leafTemp.add(slab);
+
+    // Heavy iron hinge bands & studs
+    for (const hy of [1.15, 3.45, 5.65]) {
+      const strap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.34, 0.24, leafW * 0.86),
+        materials.rustedIron,
+      );
+      strap.position.set(0, hy, dirZ * leafW * 0.45);
+      leafTemp.add(strap);
+    }
+
+    const ringPull = new THREE.Mesh(
+      new THREE.TorusGeometry(0.22, 0.045, 6, 12),
+      materials.rustedIron,
+    );
+    ringPull.position.set(-0.20, 2.25, dirZ * (leafW - 0.65));
+    ringPull.rotation.y = Math.PI * 0.5;
+    leafTemp.add(ringPull);
+
+    const leafMerger = new MaterialBucketMerger();
+    leafMerger.addMeshParts(leafTemp);
+    leafMerger.flushInto(pivot, side < 0 ? 'EAST_DOOR_N_MESH' : 'EAST_DOOR_S_MESH', true, true);
+    return pivot;
+  };
+
+  const doorNorth = buildEastDoorLeaf(-1);
+  const doorSouth = buildEastDoorLeaf(1);
+  doorsGroup.add(doorNorth, doorSouth);
+
+  // 4. Recessed Stone EAST_GUARD_BOOTH tucked inside the North-East inner gate wall
+  const booth = new THREE.Group();
+  booth.name = 'EAST_GUARD_BOOTH';
+  const bx = innerFaceX - 2.15;
+  const bz = -10.4;
+  const bw = 3.2;
+  const bd = 3.2;
+  const bh = 2.95;
+  const wt = 0.26;
+  const boothTemp = new THREE.Group();
+  const addBBox = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    rotZ = 0,
+  ) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.rotation.z = rotZ;
+    boothTemp.add(m);
+  };
+
+  addBBox(bw + 0.28, 0.14, bd + 0.28, bx, 0.04, bz, materials.fortressStoneDark);
+  addBBox(wt, bh, bd, bx + bw * 0.5, bh * 0.5, bz, materials.fortressStone);
+  addBBox(bw, bh, wt, bx, bh * 0.5, bz - bd * 0.5, materials.fortressStone);
+  // Open archway side (+Z facing East passage) + watch window facing town (-X)
+  addBBox(1.0, bh, wt, bx - 1.1, bh * 0.5, bz + bd * 0.5, materials.fortressStone);
+  addBBox(1.0, bh, wt, bx + 1.1, bh * 0.5, bz + bd * 0.5, materials.fortressStone);
+  addBBox(1.3, 0.65, wt + 0.06, bx, 2.62, bz + bd * 0.5, materials.weatheredTimber);
+  addBBox(wt, 1.15, bd, bx - bw * 0.5, 0.575, bz, materials.fortressStone);
+  addBBox(wt, 0.85, bd, bx - bw * 0.5, 2.525, bz, materials.fortressStone);
+  for (const ws of [-1, 1]) {
+    addBBox(wt, 1.0, 1.05, bx - bw * 0.5, 1.62, bz + ws * 1.08, materials.fortressStone);
+  }
+  addBBox(bw + 0.7, 0.22, bd + 0.7, bx - 0.08, bh + 0.26, bz, materials.weatheredTimber, 0.15);
+  // Guard desk inside booth
+  addBBox(1.1, 0.08, 0.68, bx + 0.65, 0.78, bz - 0.45, materials.weatheredTimber);
+
+  const boothMerger = new MaterialBucketMerger();
+  boothMerger.addMeshParts(boothTemp);
+  boothMerger.flushInto(booth, 'EAST_GUARD_BOOTH_MESH', true, true);
+  eastGateGroup.add(booth);
+
+  registerSolidFootprint({
+    id: 'east_guard_booth',
+    name: booth.name,
+    box: new THREE.Box3().setFromObject(booth),
+    category: 'shack',
+    embedDepth: 0.05,
+    allowWallContact: true,
+  });
+
+  // 5. Warm 2800K Iron Wall Lanterns (inner town side & outer East sunset side + booth)
   addWallLanternToMerger(
     fortressMerger,
     materials,
-    new THREE.Vector3(wallCenterX, 4.2, 4.15),
-    Math.PI,
+    new THREE.Vector3(outerFaceX + 2.38, 4.1, -6.9),
+    Math.PI * 0.5,
     true,
-    lightParent,
+    eastGateGroup,
     lanternLights,
   );
+  addWallLanternToMerger(
+    fortressMerger,
+    materials,
+    new THREE.Vector3(outerFaceX + 2.38, 4.1, 6.9),
+    Math.PI * 0.5,
+    true,
+    eastGateGroup,
+    lanternLights,
+  );
+  addWallLanternToMerger(
+    fortressMerger,
+    materials,
+    new THREE.Vector3(innerFaceX - 0.32, 4.1, -6.2),
+    -Math.PI * 0.5,
+    true,
+    eastGateGroup,
+    lanternLights,
+  );
+  addWallLanternToMerger(
+    fortressMerger,
+    materials,
+    new THREE.Vector3(innerFaceX - 0.32, 4.1, 6.2),
+    -Math.PI * 0.5,
+    true,
+    eastGateGroup,
+    lanternLights,
+  );
+
+  // 6. Permanent Grounded Gate Guard Marker beside East Gate archway facing incoming travelers (-X)
+  eastGateGroup.add(
+    buildGateGuardAnchor('ANCHOR_EAST_GATE_GUARD', materials, innerFaceX - 3.6, -5.8, -Math.PI * 0.5),
+  );
+
+  const setEastGateOpenFactor = (open01: number): void => {
+    const f = Math.max(0, Math.min(1, open01));
+    // Lift iron portcullis cleanly into the upper gatehouse vault when open
+    eastPortcullis.position.y = f * 6.35;
+    // Swing double timber doors WIDE OPEN outward into the gate tunnel walls (+X side)
+    // doorNorth extends +Z from hinge -> rotating -1.52 rad swings it toward +X (into tunnel)
+    // doorSouth extends -Z from hinge -> rotating +1.52 rad swings it toward +X (into tunnel)
+    doorNorth.rotation.y = -f * 1.52;
+    doorSouth.rotation.y = f * 1.52;
+  };
+  // Default open in Daytime / Sunset Exit!
+  setEastGateOpenFactor(1.0);
+
+  return { eastGateGroup, setEastGateOpenFactor };
 }
 
 export function buildOctagonalFortress(
@@ -688,8 +1000,8 @@ export function buildOctagonalFortress(
       spans.push([-sideFullLen * 0.5, -16.0]);
       spans.push([12.8, sideFullLen * 0.5]);
     } else if (k === 0) {
-      spans.push([-sideFullLen * 0.5, -8.6]);
-      spans.push([8.6, sideFullLen * 0.5]);
+      spans.push([-sideFullLen * 0.5, -12.8]);
+      spans.push([12.8, sideFullLen * 0.5]);
     } else {
       spans.push([-sideFullLen * 0.5, sideFullLen * 0.5]);
     }
@@ -944,9 +1256,26 @@ export function buildOctagonalFortress(
     fortressMerger.addMeshParts(tower);
   }
 
-  // 3. West Gatehouse + East Exit Gate + Inner Rampart Access & Watchtower Climbers
-  fortressGroup.add(buildWestGatehouse(materials, lanternLights, fortressMerger));
-  buildEastExitGate(materials, lanternLights, fortressMerger, fortressGroup);
+  // 3. West Gatehouse (+ Grounded West Gate Guard Anchor) + Full Matching East Gatehouse + Inner Rampart Access
+  const westGate = buildWestGatehouse(materials, lanternLights, fortressMerger);
+  westGate.add(
+    buildGateGuardAnchor(
+      'ANCHOR_WEST_GATE_GUARD',
+      materials,
+      -WALL_INNER_APOTHEM + 3.6,
+      5.8,
+      Math.PI * 0.5,
+    ),
+  );
+  fortressGroup.add(westGate);
+
+  const { eastGateGroup, setEastGateOpenFactor } = buildEastExitGate(
+    materials,
+    lanternLights,
+    fortressMerger,
+  );
+  fortressGroup.add(eastGateGroup);
+
   fortressGroup.add(
     buildRampartAccessAndWatchtowerClimbers(materials, cornerRadius, fortressMerger),
   );
@@ -954,7 +1283,7 @@ export function buildOctagonalFortress(
   // Flush all merged fortress stone/timber/iron/lantern geometry into ~6 total draw calls!
   fortressMerger.flushInto(fortressGroup, 'FORTRESS_MERGED_SHELL', true, true);
 
-  return { fortressGroup, lanternLights };
+  return { fortressGroup, lanternLights, setEastGateOpenFactor };
 }
 
 /**

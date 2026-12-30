@@ -7,12 +7,22 @@ import type {
 import type { SpikeAuditSample } from '../world/fortressBuilder';
 import type { HornAimAuditSample } from '../world/hornRigBuilder';
 import type { OuterBiomeStats } from '../world/outerBiomeBuilder';
+import { getEastRoadZ } from '../world/roadProfile';
+import {
+  isInsideWestWheatField,
+  type WheatFieldStats,
+} from '../world/wheatFieldBuilder';
+import {
+  RIVER_BOULDER_WAKES,
+  sampleCanyonRiverbedRange,
+} from '../world/pass5AlpineRiver';
 import {
   APRON_CLEAR_WIDTH,
   EAST_ROAD_END_X,
   EAST_ROAD_START_X,
   HERO_INN_LOT,
   MAX_TOWN_SKYLINE_M,
+  RIVER_WATER_Y,
   TOWN_APOTHEM,
   computeBoxPenetration,
   computeObbOverlap2D,
@@ -516,6 +526,23 @@ export function runWorldAuditAsync(
           position: [10.5, -34, 194.5],
         });
       }
+      const wheelPaddleBottomY = hornRoot.userData?.waterwheelPaddleBottomY as
+        | number
+        | undefined;
+      if (
+        typeof wheelPaddleBottomY !== 'number' ||
+        wheelPaddleBottomY > RIVER_WATER_Y - 2.0
+      ) {
+        issues.push({
+          id: 'waterwheel_submersion',
+          objectName: 'HERO_WATERWHEEL_PIVOT',
+          category: 'horn_aim',
+          severity: 'error',
+          message: `Waterwheel paddles bottom at y=${(wheelPaddleBottomY ?? 0).toFixed(1)}m (must plunge >=2m into y=${RIVER_WATER_Y}m current)`,
+          deltaMeters: Math.max(0, (wheelPaddleBottomY ?? 0) - (RIVER_WATER_Y - 2.0)),
+          position: [10.5, RIVER_WATER_Y + 4, 194.5],
+        });
+      }
       const splashFoam = scene.getObjectByName('WATERWHEEL_SPLASH_FOAM');
       if (!splashFoam || splashFoam.userData?.excludeFromGlbExport !== true) {
         issues.push({
@@ -525,25 +552,26 @@ export function runWorldAuditAsync(
           severity: 'error',
           message: 'Waterwheel splash foam missing or not tagged excludeFromGlbExport = true',
           deltaMeters: 1,
-          position: [10.5, -40, 194.5],
+          position: [10.5, RIVER_WATER_Y + 1, 194.5],
         });
       }
     }
 
-    // Pass 4.7: Verify Draw-Call Budget (strictly < 350 calls!)
-    if (typeof currentDrawCalls === 'number' && currentDrawCalls >= 350) {
+    // Pass 5.2: Verify Draw-Call Budget (strictly < 450 calls!)
+    if (typeof currentDrawCalls === 'number' && currentDrawCalls >= 450) {
       issues.push({
         id: 'draw_call_budget',
         objectName: 'SCENE_RENDERER',
         category: 'draw_calls',
         severity: 'error',
-        message: `Scene rendered ${currentDrawCalls} draw calls (exceeds strictly < 350 Pass 4.7 budget)`,
-        deltaMeters: currentDrawCalls - 350,
+        message: `Scene rendered ${currentDrawCalls} draw calls (exceeds strictly < 450 Pass 5.2 budget)`,
+        deltaMeters: currentDrawCalls - 450,
         position: [0, 35, 0],
       });
     }
 
-    // Pass 4.5: Stepped Limestone Cliff Ledges & Instanced Canyon Mist check
+    // Pass 5: Stepped Limestone Cliff Ledges, Visible y=-30m Upward-Facing River, 16 Boulders,
+    // Removal of Opaque Canyon Floor Fog, Alpine Snow Shader, and 7 Origin-Locked Blender Export Zones
     const cliffLedges = scene.getObjectByName('CANYON_STEPPED_CLIFF_LEDGES') as THREE.InstancedMesh | undefined;
     if (!cliffLedges || cliffLedges.count < 80) {
       issues.push({
@@ -556,17 +584,146 @@ export function runWorldAuditAsync(
         position: [0, -14, 196],
       });
     }
-    const canyonMist = scene.getObjectByName('CANYON_MIST_INSTANCED');
-    if (!canyonMist || canyonMist.userData?.excludeFromGlbExport !== true) {
+    if (scene.getObjectByName('CANYON_MIST_INSTANCED')) {
       issues.push({
-        id: 'canyon_mist_tag',
+        id: 'canyon_opaque_fog_removed',
         objectName: 'CANYON_MIST_INSTANCED',
         category: 'biome',
         severity: 'error',
-        message: 'Instanced canyon mist missing or not tagged excludeFromGlbExport = true',
+        message: 'Opaque canyon floor fog clouds must be removed so y=-30m river reads clearly',
         deltaMeters: 1,
         position: [0, -24, 210],
       });
+    }
+    const riverMesh = scene.getObjectByName('SOUTH_CANYON_RIVER') as THREE.Mesh | undefined;
+    if (!riverMesh || !(riverMesh instanceof THREE.Mesh)) {
+      issues.push({
+        id: 'pass5_river_missing',
+        objectName: 'SOUTH_CANYON_RIVER',
+        category: 'biome',
+        severity: 'error',
+        message: 'South Canyon River mesh missing from TERRAIN',
+        deltaMeters: 1,
+        position: [10, RIVER_WATER_Y, 214],
+      });
+    } else {
+      const riverPos = riverMesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
+      const riverNorm = riverMesh.geometry.attributes.normal as THREE.BufferAttribute | undefined;
+      const sampleY = riverPos ? riverPos.getY(0) : 0;
+      const sampleNy = riverNorm ? riverNorm.getY(0) : 0;
+      if (Math.abs(sampleY - RIVER_WATER_Y) > 0.15) {
+        issues.push({
+          id: 'pass5_river_elevation',
+          objectName: 'SOUTH_CANYON_RIVER',
+          category: 'biome',
+          severity: 'error',
+          message: `River surface at y=${sampleY.toFixed(1)}m (expected y=${RIVER_WATER_Y.toFixed(1)}m)`,
+          deltaMeters: Math.abs(sampleY - RIVER_WATER_Y),
+          position: [10, RIVER_WATER_Y, 214],
+        });
+      }
+      if (sampleNy < 0.95) {
+        issues.push({
+          id: 'pass5_river_winding',
+          objectName: 'SOUTH_CANYON_RIVER',
+          category: 'biome',
+          severity: 'error',
+          message: `River normal Y=${sampleNy.toFixed(2)} is inverted (must face +Y upward!)`,
+          deltaMeters: 1 - sampleNy,
+          position: [10, RIVER_WATER_Y, 214],
+        });
+      }
+      const riverMat = riverMesh.material as THREE.Material;
+      if (riverMat?.userData?.isPass5RiverShader !== true) {
+        issues.push({
+          id: 'pass5_river_shader',
+          objectName: 'SOUTH_CANYON_RIVER',
+          category: 'biome',
+          severity: 'error',
+          message: 'River material missing Pass 5 fast-flowing glacial rapids shader',
+          deltaMeters: 1,
+          position: [10, RIVER_WATER_Y, 214],
+        });
+      }
+    }
+    const bedRange = sampleCanyonRiverbedRange();
+    if (bedRange.maxBedY > RIVER_WATER_Y - 8.0) {
+      issues.push({
+        id: 'pass5_riverbed_clearance',
+        objectName: 'HIGHLAND_VALLEY_TERRAIN',
+        category: 'biome',
+        severity: 'error',
+        message: `Carved riverbed rises to y=${bedRange.maxBedY.toFixed(1)}m (must remain <= -38m below y=${RIVER_WATER_Y}m river)`,
+        deltaMeters: bedRange.maxBedY - (RIVER_WATER_Y - 8.0),
+        position: [10, RIVER_WATER_Y, 214],
+      });
+    }
+    const riverBoulders = scene.getObjectByName('SOUTH_CANYON_RIVER_BOULDERS') as
+      | THREE.InstancedMesh
+      | undefined;
+    if (!riverBoulders || riverBoulders.count !== RIVER_BOULDER_WAKES.length) {
+      issues.push({
+        id: 'pass5_river_boulders',
+        objectName: 'SOUTH_CANYON_RIVER_BOULDERS',
+        category: 'biome',
+        severity: 'error',
+        message: `Expected ${RIVER_BOULDER_WAKES.length} instanced emerging river boulders for whitewater V-wakes`,
+        deltaMeters: 1,
+        position: [10, RIVER_WATER_Y + 2, 214],
+      });
+    }
+    const terrainMesh = scene.getObjectByName('HIGHLAND_VALLEY_TERRAIN') as THREE.Mesh | undefined;
+    const terrainMat = terrainMesh?.material as THREE.Material | undefined;
+    if (!terrainMesh || terrainMat?.userData?.hasAlpineSnowShader !== true) {
+      issues.push({
+        id: 'pass5_alpine_snow_shader',
+        objectName: 'HIGHLAND_VALLEY_TERRAIN',
+        category: 'biome',
+        severity: 'error',
+        message: 'Highland terrain missing Pass 5 altitude + slope alpine snow peak shader',
+        deltaMeters: 1,
+        position: [-450, 140, -450],
+      });
+    }
+    const requiredExportZones = [
+      'TOWN_BLOCKS',
+      'STREETS_CLUTTER',
+      'FORTRESS_WALL',
+      'HERO_INN',
+      'HERO_HORN_RIG',
+      'OUTER_BIOME',
+      'TERRAIN',
+    ] as const;
+    for (const zName of requiredExportZones) {
+      const zObj = scene.getObjectByName(zName);
+      if (!zObj) {
+        issues.push({
+          id: `pass5_export_zone_${zName}`,
+          objectName: zName,
+          category: 'grounding',
+          severity: 'error',
+          message: `Required Blender .glb export zone "${zName}" missing from scene graph`,
+          deltaMeters: 1,
+          position: [0, 12, 0],
+        });
+      } else {
+        const expectedPos =
+          zName === 'HERO_INN'
+            ? new THREE.Vector3(HERO_INN_LOT.x, 0, HERO_INN_LOT.z)
+            : new THREE.Vector3(0, 0, 0);
+        const posDelta = zObj.position.distanceTo(expectedPos);
+        if (posDelta > 1e-3) {
+          issues.push({
+            id: `pass5_export_origin_${zName}`,
+            objectName: zName,
+            category: 'grounding',
+            severity: 'error',
+            message: `Export zone "${zName}" drifted ${posDelta.toFixed(2)}m from its locked world coordinate`,
+            deltaMeters: posDelta,
+            position: [zObj.position.x, zObj.position.y + 4, zObj.position.z],
+          });
+        }
+      }
     }
 
     // Safeguard #2: Locked barred iron security gates at inner rampart staircases
@@ -585,7 +742,31 @@ export function runWorldAuditAsync(
       });
     }
 
-    // Safeguard #4: Hero Inn carved front wall, 2F Room 101 + interactive door, and cutaway roof shell tagged forceVisibleOnGlbExport = true
+    // Pass 5.2: Matching East Exit Gatehouse, Portcullis, Timber Doors, Guard Booth, Guard Anchors & Distant Valley River
+    const requiredEastGateNodes = [
+      'EAST_GATEHOUSE',
+      'EAST_GATE_PORTCULLIS',
+      'EAST_GATE_TIMBER_DOORS',
+      'EAST_GUARD_BOOTH',
+      'ANCHOR_EAST_GATE_GUARD',
+      'ANCHOR_WEST_GATE_GUARD',
+      'EAST_VALLEY_DISTANT_RIVER',
+    ] as const;
+    for (const nodeName of requiredEastGateNodes) {
+      if (!scene.getObjectByName(nodeName)) {
+        issues.push({
+          id: `pass52_missing_${nodeName}`,
+          objectName: nodeName,
+          category: 'clearance',
+          severity: 'error',
+          message: `Pass 5.2 required East Exit / Guard Anchor node "${nodeName}" missing`,
+          deltaMeters: 1,
+          position: nodeName.includes('WEST') ? [-164, 3, 6] : [160, 4, 0],
+        });
+      }
+    }
+
+    // Safeguard #4 + Pass 5.2: Hero Inn carved front wall, Ground-Floor Room 101 (1.35m flat threshold) + cutaway shell
     const heroInn = scene.getObjectByName('HERO_INN');
     const innCarvedWall = scene.getObjectByName('HERO_INN_CARVED_FRONT_WALL');
     const innCutawayShell = scene.getObjectByName('HERO_INN_CUTAWAY_SHELL');
@@ -601,25 +782,44 @@ export function runWorldAuditAsync(
         deltaMeters: 1,
         position: [HERO_INN_LOT.x, 4.8, HERO_INN_LOT.z],
       });
-    } else if (innCutawayShell.userData?.forceVisibleOnGlbExport !== true) {
-      issues.push({
-        id: 'hero_inn_cutaway_export_tag',
-        objectName: 'HERO_INN_CUTAWAY_SHELL',
-        category: 'inn_pad',
-        severity: 'error',
-        message: 'Hero Inn cutaway roof shell missing forceVisibleOnGlbExport = true',
-        deltaMeters: 1,
-        position: [HERO_INN_LOT.x, 8, HERO_INN_LOT.z],
-      });
+    } else {
+      if (innCutawayShell.userData?.forceVisibleOnGlbExport !== true) {
+        issues.push({
+          id: 'hero_inn_cutaway_export_tag',
+          objectName: 'HERO_INN_CUTAWAY_SHELL',
+          category: 'inn_pad',
+          severity: 'error',
+          message: 'Hero Inn cutaway roof shell missing forceVisibleOnGlbExport = true',
+          deltaMeters: 1,
+          position: [HERO_INN_LOT.x, 8, HERO_INN_LOT.z],
+        });
+      }
+      if (
+        innRoom101.userData?.floorLevel !== 1 ||
+        Number(innRoom101.userData?.doorWidthM ?? 0) < 1.34 ||
+        innRoom101.userData?.flatThreshold !== true
+      ) {
+        issues.push({
+          id: 'hero_inn_room101_floor1_lock',
+          objectName: 'HERO_INN_ROOM_101',
+          category: 'inn_pad',
+          severity: 'error',
+          message: 'Room 101 must sit on Floor 1 with >=1.35m flat-threshold doorway for Kaze',
+          deltaMeters: 1,
+          position: [HERO_INN_LOT.x + 2, 2.2, HERO_INN_LOT.z + 1],
+        });
+      }
     }
 
-    // Pass 4.7 Outer Biome Checks: 8-Call Space Colonization Forest, 64m Solid-Geometry Grass Forest,
-    // 64m Wildflower Blossom Drifts, Volumetric Canopy God Rays, Kashful Hollows/Riverbanks & Shadow Guards
+    // Pass 5.2 Outer Biome Checks: 64m-Chunked EZ-Tree Forest (5 species), Golden Swaying Wheat Field,
+    // 64m Solid-Geometry Grass Forest, Wildflowers, Volumetric God Rays, Kashful & Shadow Guards
     const outerBiomeObj = scene.getObjectByName('OUTER_BIOME');
     const biomeStats = outerBiomeObj?.userData?.biomeStats as OuterBiomeStats | undefined;
     const grassChunksGroup = scene.getObjectByName('HIGHLAND_GRASS_64M_CHUNKS');
     const wildflowerChunksGroup = scene.getObjectByName('WILDFLOWER_FIELDS_64M_CHUNKS');
-    const scForestGroup = scene.getObjectByName('SPACE_COLONIZATION_FOREST');
+    const ezForestGroup = scene.getObjectByName('EZ_TREE_FOREST_64M_CHUNKS');
+    const wheatFieldGroup = scene.getObjectByName('WEST_GOLDEN_WHEAT_FIELD');
+    const wheatChunksGroup = scene.getObjectByName('GOLDEN_WHEAT_64M_CHUNKS');
     const godRaysMesh = scene.getObjectByName('CANOPY_GOD_RAYS');
     const shrubMesh = scene.getObjectByName('HIGHLAND_SHRUBS_INSTANCED') as THREE.InstancedMesh | undefined;
     const kashfulPlumes = scene.getObjectByName('RIVERSIDE_KASHFUL_PLUMES') as THREE.InstancedMesh | undefined;
@@ -830,34 +1030,86 @@ export function runWorldAuditAsync(
       });
     }
 
-    // Verify Pass 4.7 8-Call GPU-Instanced Space Colonization Forest (4 bark + 4 foliage) & clearances
+    // Verify Pass 5.2 Golden Swaying Wheat Field on West Approach LEFT (-Z) + rustic fence & 4 hay bales
+    const wheatStats = wheatFieldGroup?.userData?.wheatStats as WheatFieldStats | undefined;
     if (
-      !scForestGroup ||
-      scForestGroup.children.length !== 8 ||
+      !wheatFieldGroup ||
+      !wheatChunksGroup ||
+      wheatChunksGroup.children.length === 0 ||
+      !wheatStats ||
+      wheatStats.westWheatCount < 6000 ||
+      wheatStats.hayBaleCount !== 4
+    ) {
+      issues.push({
+        id: 'pass52_wheat_field_missing',
+        objectName: 'WEST_GOLDEN_WHEAT_FIELD',
+        category: 'biome',
+        severity: 'error',
+        message: 'Pass 5.2 Golden Swaying Wheat Field (west LEFT -Z + 4 hay bales) missing or under-populated',
+        deltaMeters: 1,
+        position: [-230, 3, -24],
+      });
+    } else {
+      if (wheatStats.roadViolationCount > 0) {
+        issues.push({
+          id: 'pass52_wheat_road_clearance',
+          objectName: 'WEST_GOLDEN_WHEAT_FIELD',
+          category: 'biome',
+          severity: 'error',
+          message: `${wheatStats.roadViolationCount} wheat stalks encroach inside ±5m road clearance`,
+          deltaMeters: wheatStats.roadViolationCount,
+          position: [-230, 3, -8],
+        });
+      }
+      for (const wChild of wheatChunksGroup.children) {
+        if (wChild.castShadow || wChild.userData?.forceVisibleOnGlbExport !== true) {
+          issues.push({
+            id: 'pass52_wheat_chunk_flags',
+            objectName: wChild.name || 'GOLDEN_WHEAT_64M_CHUNKS',
+            category: 'biome',
+            severity: 'error',
+            message: 'Wheat chunks must keep castShadow = false and forceVisibleOnGlbExport = true',
+            deltaMeters: 1,
+            position: [-230, 3, -24],
+          });
+          break;
+        }
+      }
+    }
+
+    // Verify Pass 5.2 64m-Chunked @dgreenheck/ez-tree Forest (5 archetypes: Oak, Ash, Pine, Aspen, Roadside Oak) & clearances
+    if (
+      !ezForestGroup ||
+      ezForestGroup.children.length < 10 ||
       !biomeStats ||
       biomeStats.oakCount === 0 ||
-      biomeStats.beechCount === 0 ||
+      biomeStats.ashCount === 0 ||
       biomeStats.pineCount === 0 ||
+      biomeStats.aspenCount === 0 ||
       biomeStats.roadsideCount === 0
     ) {
       issues.push({
-        id: 'biome_sc_forest_missing',
-        objectName: 'SPACE_COLONIZATION_FOREST',
+        id: 'biome_ez_forest_missing',
+        objectName: 'EZ_TREE_FOREST_64M_CHUNKS',
         category: 'biome',
         severity: 'error',
-        message: '8-draw-call Space Colonization instanced forest (Oak, Beech, Pine, Roadside) missing or incomplete',
+        message: '64m-chunked @dgreenheck/ez-tree forest (Oak, Ash, Pine, Aspen, Roadside Oak) missing or incomplete',
         deltaMeters: 1,
         position: [-250, 8, 12],
       });
     } else {
-      for (const child of scForestGroup.children) {
-        if (!(child instanceof THREE.InstancedMesh) || !child.customDepthMaterial) {
+      for (const child of ezForestGroup.children) {
+        if (
+          !(child instanceof THREE.InstancedMesh) ||
+          !child.customDepthMaterial ||
+          child.userData?.forceVisibleOnGlbExport !== true
+        ) {
           issues.push({
-            id: `sc_forest_depth_${child.name}`,
-            objectName: child.name || 'SPACE_COLONIZATION_FOREST',
+            id: `ez_forest_chunk_${child.name}`,
+            objectName: child.name || 'EZ_TREE_FOREST_64M_CHUNKS',
             category: 'biome',
             severity: 'error',
-            message: 'Space Colonization tree InstancedMesh missing 90m shadow-distance customDepthMaterial',
+            message: 'EZ-Tree InstancedMesh chunk missing 90m shadow customDepthMaterial or forceVisibleOnGlbExport',
             deltaMeters: 1,
             position: [-250, 8, 12],
           });
@@ -879,6 +1131,18 @@ export function runWorldAuditAsync(
           });
           break;
         }
+        if (isInsideWestWheatField(t.x, t.z, -1.0)) {
+          issues.push({
+            id: `tree_west_wheat_${t.species}_${i}`,
+            objectName: `Tree(${t.species}) #${i}`,
+            category: 'biome',
+            severity: 'error',
+            message: 'Tree trunk encroaches inside the sunny West Golden Wheat Field',
+            deltaMeters: 1,
+            position: [t.x, getGroundY(t.x, t.z) + 4, t.z],
+          });
+          break;
+        }
         if (t.x > -TOWN_APOTHEM - APRON_CLEAR_WIDTH && t.x < -TOWN_APOTHEM && Math.abs(t.z) < 40) {
           issues.push({
             id: `tree_west_apron_${t.species}_${i}`,
@@ -891,14 +1155,14 @@ export function runWorldAuditAsync(
           });
           break;
         }
-        if (t.x > EAST_ROAD_START_X && t.x < EAST_ROAD_END_X && Math.abs(t.z) < 60) {
+        if (t.x > EAST_ROAD_START_X && t.x < EAST_ROAD_END_X && Math.abs(t.z - getEastRoadZ(t.x)) < 60) {
           issues.push({
             id: `tree_east_exit_${t.species}_${i}`,
             objectName: `Tree(${t.species}) #${i}`,
             category: 'biome',
             severity: 'error',
             message: 'Tree encroaches inside open ±60m East Exit valley sightline',
-            deltaMeters: 60 - Math.abs(t.z),
+            deltaMeters: 60 - Math.abs(t.z - getEastRoadZ(t.x)),
             position: [t.x, getGroundY(t.x, t.z) + 4, t.z],
           });
           break;

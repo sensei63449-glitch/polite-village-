@@ -3,12 +3,14 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import type { ExportZone } from '../types/world';
 
 /**
- * Clean Three.js -> Blender (.glb) Exporter:
+ * Pass 5 Final Lock — Clean Three.js -> Blender (.glb) Exporter:
  * - Temporarily hides EVERY node tagged userData.excludeFromGlbExport = true
- *   (debug bounds, [G] scale ghosts, canyon mist planes, gaslamp halos, horn blast shockwaves).
+ *   (debug bounds, [G] scale ghosts, gaslamp halos, canopy god rays, drifting leaves,
+ *   horn blast shockwaves, and localized waterwheel splash/mist sprites).
  * - Temporarily forces visible EVERY node tagged userData.forceVisibleOnGlbExport = true
- *   (Safeguard #4: ensures Hero Inn exports with its full closed roof intact even if Cutaway mode is active).
- * - Exports either FULL_WORLD or an individual named Zone locked strictly to shared origin (0,0,0).
+ *   (ensures Hero Inn exports with its full closed roof intact even if Cutaway mode is active,
+ *   and distance-culled 64m grass/wildflower chunks stay complete in Blender).
+ * - Exports either FULL_WORLD or any of the 7 named zones locked strictly to shared origin (0,0,0).
  */
 
 export interface GlbExportResult {
@@ -51,7 +53,7 @@ export async function exportSceneToGlb(
     })) as ArrayBuffer;
 
     const blob = new Blob([buffer], { type: 'model/gltf-binary' });
-    const filename = `a_very_polite_city_pass4_${zone.toLowerCase()}.glb`;
+    const filename = `a_very_polite_city_pass5_${zone.toLowerCase()}.glb`;
     const url = URL.createObjectURL(blob);
 
     const a = document.createElement('a');

@@ -221,6 +221,7 @@ export interface WorldSettings {
   textureSourceMode: TextureSourceMode;
   wetness: number;
   windStrength: number;
+  riverFlowSpeed: number;
   godRaysEnabled: boolean;
   blossomDensity: number;
   flySpeed: number;
@@ -240,9 +241,9 @@ export const TELEPORT_BOOKMARKS: TeleportBookmark[] = [
   {
     id: 'south_horn_rig',
     label: 'South Horn Rig',
-    description: '16m oak waterwheel in -42m reflective rapids, stepped cliffs, medieval timber rig & 15m horn',
-    position: [-28, 12, 224],
-    lookAt: [18, -6, 188],
+    description: '16m oak waterwheel plunging into y=-30m glacial rapids, boulder wakes, stepped cliffs & 15m horn',
+    position: [-58, 5, 250],
+    lookAt: [16, -16, 194],
     preferredMode: 'fly',
   },
   {
@@ -256,10 +257,10 @@ export const TELEPORT_BOOKMARKS: TeleportBookmark[] = [
   {
     id: 'hero_inn_room101',
     label: 'Hero Inn — Room 101',
-    description: "Pino's 2nd-floor Room 101 with timber beams, bed, glowing oil lamp, travel desk & dual Main Ave / Inn Lane windows",
-    position: [-67.35, 5.65, 46.8],
-    lookAt: [-64.4, 5.15, 40.5],
-    preferredMode: 'fly',
+    description: "Pino's ground-floor Room 101 with wide 1.35m flat-threshold doorway (zero steps for Kaze), bed, glowing oil lamp & travel desk",
+    position: [-67.35, 2.05, 46.85],
+    lookAt: [-64.8, 1.35, 41.3],
+    preferredMode: 'walk',
   },
   {
     id: 'rampart_climb',
@@ -302,9 +303,17 @@ export const TELEPORT_BOOKMARKS: TeleportBookmark[] = [
     preferredMode: 'fly',
   },
   {
+    id: 'east_escape_vista',
+    label: 'East Escape Vista',
+    description: 'Cinema-grade view through the open East Gatehouse down the sweeping highway toward foothills, valley river & 8° sunset saddle',
+    position: [146.5, 3.6, 0.5],
+    lookAt: [440, 15.5, 1.5],
+    preferredMode: 'fly',
+  },
+  {
     id: 'east_exit',
     label: 'East Exit Road',
-    description: 'Dead-straight 800m tree-free exit corridor hugged by dense waving grass verges looking back at the city',
+    description: 'Sweeping East Escape highway with golden wheat edge accents & foothills looking back toward the matching East Gatehouse',
     position: [315, 6.2, 10],
     lookAt: [140, 12, 0],
     preferredMode: 'fly',

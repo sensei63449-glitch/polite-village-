@@ -8,23 +8,23 @@ import {
 } from '../engine/spatialLock';
 
 /**
- * Upgraded 2-Story Walkable Hero Inn (HERO_INN at -68, +44 — Pino's Stay House):
- * - Material-merged static geometry inside permanentShell & cutawayShell (~26 draw calls total,
- *   down from ~110) to keep the full open world strictly < 500 draw calls on 8GB RAM GPUs.
+ * Upgraded 2-Story Walkable Hero Inn (HERO_INN at -68, +44 — Pino & Kaze's Stay House):
+ * - Material-merged static geometry inside permanentShell & cutawayShell (~28 draw calls total)
+ *   to keep the full open world strictly < 450 draw calls on 8GB RAM GPUs.
  * - Exterior: heavy timber-framed entry porch canopy with twin warm 2800K hanging lanterns,
- *   ornate scrolled wrought-iron hanging signboard, mossy stone steps, wooden barrels & planter boxes
- *   flanking the carved 1.35m × 2.45m front doorway, steep dark slate roof (roof_slates_03).
- * - Ground-Floor Reception Lobby (y = 0.42..3.82m): oak plank floor, L-shaped check-in desk with
- *   brass service bell & open guestbook ledger, wall-mounted numbered brass key rack highlighting Room 101,
- *   glowing corner cast-iron hearth stove with flue pipe, wooden coat stand, 2 framed highland paintings,
- *   and wooden staircase with banisters ascending to the 2nd floor.
- * - Walkable 2nd-Floor Room 101 (`HERO_INN_ROOM_101`, y = 3.96..7.35m): exposed timber ceiling beams,
- *   wooden bed with folded wool blanket & pillow, bedside table with glowing oil lamp, travel desk &
- *   wooden chair, woven highland rug, interactive toggleable wooden Room 101 door
- *   (`HERO_INN_ROOM101_DOOR_PIVOT`), and working shuttered windows on BOTH North (-Z, Main Avenue)
- *   and South/Front (+Z, Inn Lane) walls synced with global shutter animation.
- * - Dual-Floor Cutaway (`HERO_INN_CUTAWAY_SHELL`): exposes BOTH Ground-Floor Lobby & 2F Room 101
- *   while tagged `userData.forceVisibleOnGlbExport = true` so Blender .glb ALWAYS exports closed roof intact.
+ *   ornate scrolled wrought-iron hanging signboard, smooth low-slope wheel ramp + mossy stone steps,
+ *   wooden barrels & planter boxes flanking the carved 1.35m × 2.45m front doorway, steep dark slate roof.
+ * - Ground-Floor Reception Lobby (West half, y = 0.42..3.82m): oak plank floor, L-shaped check-in desk
+ *   with brass service bell & open guestbook ledger, wall-mounted numbered brass key rack highlighting Room 101,
+ *   glowing corner cast-iron hearth stove with flue pipe, wooden coat stand, waiting bench, framed painting,
+ *   and compact staircase ascending to the 2nd-floor guest loft.
+ * - Ground-Floor Room 101 (`HERO_INN_ROOM_101`, East half, y = 0.42..3.82m): wide 1.35m flat-threshold
+ *   walkable doorway (`HERO_INN_ROOM101_DOOR_PIVOT`, zero steps so Kaze rolls smoothly straight from Inn Lane
+ *   -> porch ramp -> Lobby -> Room 101!), clear flat indoor bike-parking bay, woven highland rug, Pino's wooden
+ *   bed with folded wool blanket & pillow, bedside table with glowing oil lamp, travel desk & chair, and working
+ *   shuttered windows on BOTH North (-Z, Main Avenue) and South/Front (+Z, Inn Lane) walls.
+ * - Dual-Floor Cutaway (`HERO_INN_CUTAWAY_SHELL`): hides roof, East walls, AND East 2F floor slab above Room 101
+ *   to expose Floor 1 Room 101 + Lobby cleanly while tagged `userData.forceVisibleOnGlbExport = true`.
  */
 
 export interface HeroInnBuildResult {
@@ -734,9 +734,31 @@ export function buildHeroInnPass4(
   front1FWall.receiveShadow = true;
   permanentShell.add(front1FWall);
 
-  // Mossy stone entry steps climbing from street to lobby threshold
-  permBatch.addRoundedBox(2.45, 0.20, 0.86, 0.025, materials.sidewalkCurbStone, doorCenterX, 0.10, hd + 0.58, 0, 0, 0, true, true);
-  permBatch.addRoundedBox(2.05, 0.22, 0.52, 0.025, materials.sidewalkCurbStone, doorCenterX, 0.30, hd + 0.24, 0, 0, 0, true, true);
+  // Smooth low-slope timber/stone wheel ramp aligned directly to the 1.35m front doorway (zero steps for Kaze!)
+  // Climbs smoothly from Inn Lane y = 0.0 at z = hd + 1.56 to floor threshold y = 0.42m at z = hd + 0.04
+  const rampLen = 1.54;
+  const rampRise = floorY;
+  const rampSlope = Math.atan2(rampRise, rampLen);
+  permBatch.addRoundedBox(
+    1.56,
+    0.10,
+    Math.hypot(rampLen, rampRise),
+    0.015,
+    materials.weatheredTimber,
+    doorCenterX,
+    rampRise * 0.5 - 0.02,
+    hd + 0.80,
+    rampSlope,
+    0,
+    0,
+    true,
+    true,
+  );
+  // Subtle stone cheek curbs flanking the wheel ramp + mossy side steps for pedestrians
+  permBatch.addRoundedBox(0.32, 0.20, 0.86, 0.02, materials.sidewalkCurbStone, doorCenterX - 0.94, 0.10, hd + 0.58, 0, 0, 0, true, true);
+  permBatch.addRoundedBox(0.32, 0.22, 0.52, 0.02, materials.sidewalkCurbStone, doorCenterX - 0.94, 0.30, hd + 0.24, 0, 0, 0, true, true);
+  permBatch.addRoundedBox(0.56, 0.20, 0.86, 0.02, materials.sidewalkCurbStone, doorCenterX + 1.06, 0.10, hd + 0.58, 0, 0, 0, true, true);
+  permBatch.addRoundedBox(0.56, 0.22, 0.52, 0.02, materials.sidewalkCurbStone, doorCenterX + 1.06, 0.30, hd + 0.24, 0, 0, 0, true, true);
 
   // Heavy oak doorway frame, stone architrave lintel & ajar oak front door leaf
   permBatch.addRoundedBox(1.92, 0.26, 0.56, 0.03, materials.fortressStoneDark, doorCenterX, doorTopY + 0.12, hd - 0.20);
@@ -835,16 +857,46 @@ export function buildHeroInnPass4(
   addFramedWindowToBatch(permBatch, materials, permShutters, 1.10, floorY + 1.65, hd, 1.7, 1.4, 1, true);
   addFramedWindowToBatch(permBatch, materials, permShutters, 4.20, floorY + 1.65, hd, 1.5, 1.4, 1, true);
 
-  // Back (-Z) 1F Stone Wall & Left (-X) 1F Stone Wall + Right (+X) 1F Dwarf Cutaway Curb
-  permBatch.addBox(W, floor1TopY, wallT, materials.housePlinthStone, 0, floor1TopY * 0.5, -hd + wallT * 0.5);
+  // Back (-Z) 1F Carved Stone Wall with Ground-Floor Room 101 North Window overlooking Main Avenue!
+  const north1FWinX = 1.45;
+  const north1FWinW = 1.54;
+  const north1FWinH = 1.40;
+  const back1FGeo = buildCarvedWallGeometry(W, floor1TopY, wallT, [
+    // Remember rotateY(PI) maps local -x -> world +x!
+    {
+      x0: -(north1FWinX + north1FWinW * 0.5),
+      x1: -(north1FWinX - north1FWinW * 0.5),
+      y0: floorY + 0.95,
+      y1: floorY + 0.95 + north1FWinH,
+    },
+  ]);
+  back1FGeo.rotateY(Math.PI);
+  permBatch.add(back1FGeo, materials.housePlinthStone, composeMatrix(0, 0, -hd));
+  back1FGeo.dispose();
+
+  // Left (-X) 1F Stone Wall + Right (+X) 1F Dwarf Cutaway Curb
   permBatch.addBox(wallT, floor1TopY, D - wallT * 2, materials.housePlinthStone, -hw + wallT * 0.5, floor1TopY * 0.5, 0);
   permBatch.addBox(wallT, 1.25, D - wallT * 2, materials.housePlinthStone, hw - wallT * 0.5, 0.625, 0);
 
-  // 1F Interior Warm Plaster Lining & Dark Oak Wainscoting
-  permBatch.addBox(W - wallT * 2, floor1TopY - floorY, 0.08, materials.innPlasterInterior, 0, floorY + (floor1TopY - floorY) * 0.5, -hd + wallT + 0.04, 0, 0, 0, false, true);
+  // 1F Interior Warm Plaster Lining (carved cleanly around Room 101's 1F North Window!) & Dark Oak Wainscoting
+  const back1FIntGeo = buildCarvedWallGeometry(W - wallT * 2, floor1TopY - floorY, 0.08, [
+    {
+      x0: -(north1FWinX + north1FWinW * 0.5),
+      x1: -(north1FWinX - north1FWinW * 0.5),
+      y0: 0.95,
+      y1: 0.95 + north1FWinH,
+    },
+  ]);
+  back1FIntGeo.rotateY(Math.PI);
+  permBatch.add(back1FIntGeo, materials.innPlasterInterior, composeMatrix(0, floorY, -hd + wallT + 0.08), false, true);
+  back1FIntGeo.dispose();
+
   permBatch.addBox(0.08, floor1TopY - floorY, D - wallT * 2, materials.innPlasterInterior, -hw + wallT + 0.04, floorY + (floor1TopY - floorY) * 0.5, 0, 0, 0, 0, false, true);
-  permBatch.addBox(W - wallT * 2, 1.15, 0.11, materials.weatheredTimber, 0, floorY + 0.575, -hd + wallT + 0.055, 0, 0, 0, false, true);
+  permBatch.addBox(W - wallT * 2, 0.92, 0.11, materials.weatheredTimber, 0, floorY + 0.46, -hd + wallT + 0.055, 0, 0, 0, false, true);
   permBatch.addBox(0.11, 1.15, D - wallT * 2, materials.weatheredTimber, -hw + wallT + 0.055, floorY + 0.575, 0, 0, 0, 0, false, true);
+
+  // Room 101 Ground-Floor North (-Z) Window overlooking Main Avenue with WORKING animated shutters!
+  addFramedWindowToBatch(permBatch, materials, permShutters, north1FWinX, floorY + 1.65, -hd, north1FWinW, north1FWinH, -1, true);
 
   // Corner Stone Quoins (permanent corners + right cutaway corners separated cleanly)
   for (const sx of [-1, 1]) {
@@ -967,38 +1019,43 @@ export function buildHeroInnPass4(
   permBatch.add(gableGeo, materials.facadeSwaps[0].wall, composeMatrix(-hw + 0.02, floor2TopY, 0));
 
   // =========================================================================
-  // 2. GROUND-FLOOR RECEPTION LOBBY (Check-In Desk, Key Rack, Hearth, Coat Stand, Paintings, Stairs)
+  // 2. GROUND-FLOOR RECEPTION LOBBY (West Half: x ∈ [-5.52, +0.15])
+  //    Check-In Desk, Key Rack, Glowing Hearth, Coat Stand, Painting & Stairs to 2F Loft
   // =========================================================================
 
-  // Exposed oak ceiling joists (1F ceiling)
-  for (const bx of [-4.2, -1.8, 0.6, 3.0, 4.8]) {
+  // Exposed oak ceiling joists (West Lobby joists permanent; East Room 101 joists inside cutawayShell!)
+  for (const bx of [-4.2, -2.0, -0.1]) {
     permBatch.addBox(0.24, 0.26, D - wallT * 2, materials.houseTimberDark, bx, floor1TopY - 0.13, 0, 0, 0, 0, false, true);
   }
+  for (const bx of [1.8, 3.6, 5.0]) {
+    cutBatch.addBox(0.24, 0.26, D - wallT * 2, materials.houseTimberDark, bx, floor1TopY - 0.13, 0, 0, 0, 0, false, true);
+  }
 
-  // L-Shaped Reception Check-In Desk (x = -1.05, z = -0.35)
-  const dx = -1.05;
-  const dz = -0.35;
-  permBatch.addRoundedBox(3.40, 1.06, 0.78, 0.02, materials.barrelOak, dx, floorY + 0.53, dz);
-  permBatch.addRoundedBox(3.56, 0.09, 0.94, 0.02, materials.houseTimberDark, dx, floorY + 1.08, dz);
-  permBatch.addRoundedBox(0.76, 1.06, 1.80, 0.02, materials.barrelOak, dx - 1.32, floorY + 0.53, dz - 1.22);
-  permBatch.addRoundedBox(0.92, 0.09, 1.94, 0.02, materials.houseTimberDark, dx - 1.32, floorY + 1.08, dz - 1.22);
+  // L-Shaped Reception Check-In Desk tucked cleanly into West Lobby (x = -2.85, z = -0.55)
+  // Leaves wide straight flat approach from Front Door (x=-2.20, z=+4.5) right into Floor 1 Room 101 (x=+0.15, z=+1.32)!
+  const dx = -2.85;
+  const dz = -0.55;
+  permBatch.addRoundedBox(2.45, 1.06, 0.72, 0.02, materials.barrelOak, dx, floorY + 0.53, dz);
+  permBatch.addRoundedBox(2.60, 0.09, 0.88, 0.02, materials.houseTimberDark, dx, floorY + 1.08, dz);
+  permBatch.addRoundedBox(0.70, 1.06, 1.48, 0.02, materials.barrelOak, dx - 0.92, floorY + 0.53, dz - 1.04);
+  permBatch.addRoundedBox(0.84, 0.09, 1.62, 0.02, materials.houseTimberDark, dx - 0.92, floorY + 1.08, dz - 1.04);
 
-  // Brass service bell + tabletop desk lamp + inkwell on check-in desk
-  permBatch.addCylinder(0.08, 0.09, 0.025, 10, materials.castIronDark, dx + 0.72, floorY + 1.135, dz + 0.14, 0, 0, 0, false, false);
+  // Brass service bell + tabletop desk lamp on check-in desk
+  permBatch.addCylinder(0.08, 0.09, 0.025, 10, materials.castIronDark, dx + 0.58, floorY + 1.135, dz + 0.12, 0, 0, 0, false, false);
   const bellGeo = new THREE.SphereGeometry(0.075, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  permBatch.add(bellGeo, materials.innKeyBrass, composeMatrix(dx + 0.72, floorY + 1.145, dz + 0.14), false, false);
+  permBatch.add(bellGeo, materials.innKeyBrass, composeMatrix(dx + 0.58, floorY + 1.145, dz + 0.12), false, false);
   bellGeo.dispose();
-  permBatch.addCylinder(0.09, 0.11, 0.06, 8, materials.innKeyBrass, dx - 1.15, floorY + 1.15, dz + 0.08, 0, 0, 0, false, false);
-  permBatch.addCylinder(0.07, 0.06, 0.22, 8, materials.lanternEmissive, dx - 1.15, floorY + 1.28, dz + 0.08, 0, 0, 0, false, false);
+  permBatch.addCylinder(0.09, 0.11, 0.06, 8, materials.innKeyBrass, dx - 0.86, floorY + 1.15, dz + 0.06, 0, 0, 0, false, false);
+  permBatch.addCylinder(0.07, 0.06, 0.22, 8, materials.lanternEmissive, dx - 0.86, floorY + 1.28, dz + 0.06, 0, 0, 0, false, false);
 
   // Open Guestbook Ledger with painted pages
   const ledgerTex = makeGuestbookTexture();
   disposableTextures.push(ledgerTex);
   const ledgerMat = new THREE.MeshStandardMaterial({ map: ledgerTex, roughness: 0.85, metalness: 0.0 });
   disposableMats.push(ledgerMat);
-  permBatch.addBox(0.60, 0.03, 0.42, materials.houseTimberDark, dx - 0.22, floorY + 1.135, dz + 0.05, 0, 0.08, 0, false, false);
+  permBatch.addBox(0.60, 0.03, 0.42, materials.houseTimberDark, dx - 0.12, floorY + 1.135, dz + 0.04, 0, 0.08, 0, false, false);
   const ledgerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.035, 0.36), ledgerMat);
-  ledgerMesh.position.set(dx - 0.22, floorY + 1.16, dz + 0.05);
+  ledgerMesh.position.set(dx - 0.12, floorY + 1.16, dz + 0.04);
   ledgerMesh.rotation.y = 0.08;
   permanentShell.add(ledgerMesh);
 
@@ -1030,32 +1087,27 @@ export function buildHeroInnPass4(
       const kz = krZ + (0.45 - col * 0.30);
       const ky = krY + (0.14 - row * 0.36);
       permBatch.addCylinder(0.014, 0.014, 0.08, 6, materials.castIronDark, krX + 0.06, ky, kz, 0, 0, Math.PI * 0.5, false, false);
-      // 3D brass key + fob (Room 101 key slightly larger & highlighted!)
       const is101 = row === 0 && col === 0;
       permBatch.addBox(0.02, is101 ? 0.17 : 0.14, is101 ? 0.085 : 0.065, materials.innKeyBrass, krX + 0.085, ky - 0.10, kz, 0, 0, 0, false, false);
     }
   }
 
-  // Warm Glowing Corner Cast-Iron Stove / Hearth (North-East corner: x = +4.45, z = -3.45)
-  const hx = 4.35;
-  const hz = -3.45;
-  // Stone hearth apron base
-  permBatch.addRoundedBox(1.85, 0.14, 1.65, 0.02, materials.fortressStoneDark, hx, floorY + 0.07, hz);
-  // Cast-iron firebox body & tapered hood
-  permBatch.addRoundedBox(0.92, 1.04, 0.78, 0.03, materials.castIronDark, hx, floorY + 0.68, hz);
-  permBatch.addBox(1.04, 0.10, 0.88, materials.castIronDark, hx, floorY + 1.22, hz);
-  // Glowing firebox grate & ember coals facing lobby
-  permBatch.addBox(0.56, 0.42, 0.08, emberGlowMat, hx, floorY + 0.62, hz + 0.38, 0, 0, 0, false, false);
-  for (const gx of [-0.18, -0.06, 0.06, 0.18]) {
-    permBatch.addBox(0.03, 0.44, 0.04, materials.castIronDark, hx + gx, floorY + 0.62, hz + 0.42, 0, 0, 0, false, false);
+  // Warm Glowing Corner Cast-Iron Stove / Hearth in North-Center Lobby (x = -0.88, z = -3.65)
+  const hx = -0.88;
+  const hz = -3.65;
+  permBatch.addRoundedBox(1.55, 0.14, 1.45, 0.02, materials.fortressStoneDark, hx, floorY + 0.07, hz);
+  permBatch.addRoundedBox(0.86, 1.04, 0.74, 0.03, materials.castIronDark, hx, floorY + 0.68, hz);
+  permBatch.addBox(0.98, 0.10, 0.84, materials.castIronDark, hx, floorY + 1.22, hz);
+  permBatch.addBox(0.52, 0.42, 0.08, emberGlowMat, hx, floorY + 0.62, hz + 0.36, 0, 0, 0, false, false);
+  for (const gx of [-0.16, -0.05, 0.05, 0.16]) {
+    permBatch.addBox(0.03, 0.44, 0.04, materials.castIronDark, hx + gx, floorY + 0.62, hz + 0.40, 0, 0, 0, false, false);
   }
-  // Vertical cast-iron stove flue pipe rising through 1F & 2F Room 101 ceiling!
-  permBatch.addCylinder(0.14, 0.16, floor2TopY - floorY - 1.20, 8, materials.castIronDark, hx, floorY + 1.22 + (floor2TopY - floorY - 1.20) * 0.5, hz - 0.12);
-  // Stacked split firewood logs beside the hearth
+  // Vertical cast-iron stove flue pipe rising straight up through 2F West Loft to roof brick chimney
+  permBatch.addCylinder(0.14, 0.16, floor2TopY - floorY - 1.20, 8, materials.castIronDark, hx, floorY + 1.22 + (floor2TopY - floorY - 1.20) * 0.5, hz - 0.08);
   for (let l = 0; l < 5; l++) {
-    const lx = hx - 0.78 + (l % 3) * 0.13;
+    const lx = hx - 0.64 + (l % 3) * 0.12;
     const ly = floorY + 0.22 + Math.floor(l / 3) * 0.12;
-    permBatch.addCylinder(0.065, 0.065, 0.52, 6, materials.weatheredTimber, lx, ly, hz + 0.08, Math.PI * 0.5, 0.1, 0, false, false);
+    permBatch.addCylinder(0.06, 0.06, 0.48, 6, materials.weatheredTimber, lx, ly, hz + 0.06, Math.PI * 0.5, 0.1, 0, false, false);
   }
 
   // Wooden Coat Stand beside entrance (x = -4.72, z = +3.35)
@@ -1071,7 +1123,7 @@ export function buildHeroInnPass4(
   // Waiting bench along West lobby wall
   permBatch.addRoundedBox(0.52, 0.48, 2.05, 0.02, materials.weatheredTimber, -hw + wallT + 0.46, floorY + 0.24, 1.75);
 
-  // 2 Framed Highland Landscape Paintings (West wall & North wall)
+  // 2 Framed Highland Landscape Paintings (West Lobby wall & Ground-Floor Room 101 North-East wall)
   const paintTex0 = makeHighlandPaintingTexture(0);
   const paintTex1 = makeHighlandPaintingTexture(1);
   disposableTextures.push(paintTex0, paintTex1);
@@ -1079,33 +1131,31 @@ export function buildHeroInnPass4(
   const paintMat1 = new THREE.MeshStandardMaterial({ map: paintTex1, roughness: 0.58, metalness: 0.04 });
   disposableMats.push(paintMat0, paintMat1);
 
-  // Painting 1 on West lobby wall
   permBatch.addBox(0.06, 0.94, 1.44, materials.houseTimberDark, -hw + wallT + 0.11, floorY + 2.08, 1.75, 0, 0, 0, false, false);
   const paint1 = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 0.78), paintMat0);
   paint1.position.set(-hw + wallT + 0.145, floorY + 2.08, 1.75);
   paint1.rotation.y = Math.PI * 0.5;
   permanentShell.add(paint1);
 
-  // Painting 2 on Room 101 North-West interior wall (and visible from lobby landing)
-  permBatch.addBox(1.32, 0.88, 0.06, materials.houseTimberDark, 2.55, floorY + 2.12, -hd + wallT + 0.11, 0, 0, 0, false, false);
+  permBatch.addBox(1.32, 0.88, 0.06, materials.houseTimberDark, 3.65, floorY + 2.12, -hd + wallT + 0.11, 0, 0, 0, false, false);
   const paint2 = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.72), paintMat1);
-  paint2.position.set(2.55, floorY + 2.12, -hd + wallT + 0.145);
+  paint2.position.set(3.65, floorY + 2.12, -hd + wallT + 0.145);
   permanentShell.add(paint2);
 
-  // Wooden Staircase with Banisters climbing along North wall to 2nd Floor Landing
-  const stairSteps = 16;
-  const stairStartX = 1.95;
-  const stairRunPerStep = 0.285;
-  const stairTotalRun = stairSteps * stairRunPerStep;
+  // Compact Wooden Staircase climbing along North-West Lobby wall to 2nd Floor Upstairs Loft
+  const stairSteps = 14;
+  const stairStartX = -2.05;
+  const stairRunPerStep = 0.225;
+  const stairTotalRun = stairSteps * stairRunPerStep; // 3.15m (-2.05 -> -5.20)
   const stairTotalRise = floor2Y - floorY;
   const stairRise = stairTotalRise / stairSteps;
-  const stairZ = -hd + wallT + 0.78;
+  const stairZ = -hd + wallT + 0.76;
 
   for (let s = 0; s < stairSteps; s++) {
     permBatch.addBox(
-      stairRunPerStep + 0.05,
+      stairRunPerStep + 0.04,
       0.09,
-      1.18,
+      1.10,
       materials.weatheredTimber,
       stairStartX - s * stairRunPerStep,
       floorY + (s + 0.5) * stairRise,
@@ -1121,13 +1171,13 @@ export function buildHeroInnPass4(
     materials.houseTimberDark,
     stairStartX - stairTotalRun * 0.5,
     floorY + stairTotalRise * 0.5 + 0.94,
-    stairZ + 0.56,
+    stairZ + 0.52,
     0,
     0,
     -stairAngle,
   );
-  for (let p = 0; p <= 6; p++) {
-    const f = p / 6;
+  for (let p = 0; p <= 5; p++) {
+    const f = p / 5;
     permBatch.addBox(
       0.08,
       0.96,
@@ -1135,74 +1185,56 @@ export function buildHeroInnPass4(
       materials.houseTimberDark,
       stairStartX - f * stairTotalRun,
       floorY + f * stairTotalRise + 0.48,
-      stairZ + 0.56,
+      stairZ + 0.52,
     );
   }
 
-  // Lobby hanging brass lanterns + 2 warm shadowless PointLights (reception + glowing hearth!)
-  addHangingLanternToBatch(permBatch, materials, -2.2, floor1TopY, 1.85, 0.56);
-  addHangingLanternToBatch(permBatch, materials, 0.85, floor1TopY, 0.45, 0.60);
+  // Lobby hanging brass lantern + 2 warm shadowless PointLights (reception + glowing hearth!)
+  addHangingLanternToBatch(permBatch, materials, -2.15, floor1TopY, 1.85, 0.56);
 
   const lobbyLight = new THREE.PointLight(0xffb95c, 12.5, 13.0, 2);
-  lobbyLight.position.set(-1.1, floorY + 2.65, 0.65);
+  lobbyLight.position.set(-1.6, floorY + 2.65, 1.25);
   lobbyLight.castShadow = false;
   permanentShell.add(lobbyLight);
 
   const hearthLight = new THREE.PointLight(0xff7e30, 11.5, 10.5, 2);
-  hearthLight.position.set(hx - 0.15, floorY + 0.95, hz + 0.85);
+  hearthLight.position.set(hx, floorY + 0.95, hz + 0.95);
   hearthLight.castShadow = false;
   permanentShell.add(hearthLight);
 
   // =========================================================================
-  // 3. WALKABLE 2ND-FLOOR HALLWAY & PINO'S ROOM 101 (`HERO_INN_ROOM_101`)
+  // 3. PASS 5.2 GROUND-FLOOR ROOM 101 (`HERO_INN_ROOM_101`, East Half: x ∈ [+0.15, +5.52], y = 0.42m)
+  //    Wide 1.35m Flat-Threshold Doorway -> ZERO stairs so Kaze rolls cleanly straight inside!
   // =========================================================================
   const room101Group = new THREE.Group();
   room101Group.name = 'HERO_INN_ROOM_101';
+  room101Group.userData = {
+    floorLevel: 1,
+    floorY,
+    doorWidthM: 1.35,
+    flatThreshold: true,
+  };
   permanentShell.add(room101Group);
 
-  // 2F Oak Floor Slabs (leaving open stairwell at x = -2.65..+2.10, z = -4.52..-2.95)
-  // Slab A: Full South/Center 2F deck (z = -2.95..+4.52, x = -5.56..+5.56)
-  permBatch.addBox(W - wallT * 1.6, 0.18, 7.48, materials.innFloorWood, 0, floor2Y - 0.09, 0.78, 0, 0, 0, true, true);
-  // Slab B: North-West 2F landing deck (x = -5.56..-2.65, z = -4.52..-2.95)
-  permBatch.addBox(2.92, 0.18, 1.58, materials.innFloorWood, -4.10, floor2Y - 0.09, -3.74, 0, 0, 0, true, true);
-  // Slab C: North-East Room 101 floor deck (x = -0.35..+5.56, z = -4.52..-2.95 -> wait: stair starts at x = +1.95!
-  // Let's keep stair opening from x = -2.65 to +2.10 on the North side of the hallway, and shift Room 101 partition to x = -0.35?
-  // Wait: if partition is at x = -0.35, it would bisect the stair opening at x = +1.95!
-  // Let's check: stair climbs from x = +1.95 down to -2.65 along z = -3.74. At x = -0.35 the stair is halfway up (y = 2.19m)!
-  // Clean architectural fix: put the 2F Room 101 floor over x = +2.15..+5.56 at the North strip OR run the stairs cleanly inside the West Hallway (x = -1.25 down to -5.15 -> 4.0m run!).
-  // YES! Let's check: West Hallway spans x = -5.52..-0.35 (width 5.17m!). Wait: we already wrote stairStartX = 1.95 above — let's adjust Slab C cleanly OR even better, let's check where the stairs are!
-  // If we place Room 101's North floor from x = +2.10..+5.56, then Room 101 has a slight L-nook, OR we simply put a clean ceiling deck over the lower stair run (at x = +0.10..+2.10, stair y is 0.42..1.90m -> plenty of 2.06m+ headroom under the 2F floor slab at y = 3.87m!).
-  // Let's verify headroom at x = -0.35: stair rise at x = -0.35 is ((1.95 - (-0.35)) / 4.56) * 3.54 = 1.78m -> step y = 0.42 + 1.78 = 2.20m -> headroom to 3.87m = 1.67m. Tight!
-  // Whereas at x = +0.25: step y = 1.74m -> headroom = 2.13m (tall & comfortable!).
-  // So let's keep the stairwell open strictly in the West Hallway (`x = -2.75..+0.05`, `z = -4.52..-2.95`), and place Room 101's North floor cleanly from `x = +0.05..+5.56` with the Room 101 partition wall at `x = +0.05` (with a full uninterrupted 2F Room 101 spanning `x = +0.05..+5.56`, `z = -4.52..+4.52` = `5.5m × 9.0m` spacious private suite!).
-  // Let's double check `hero_inn_room101` bookmark: world `[-67.35, 5.65, 46.8]` = local `[+0.65, 5.65, +2.80]`! Since `+0.65 > +0.05`, the bookmark is 0.60m cleanly INSIDE Room 101! Perfect!
-  permBatch.addBox(5.52, 0.18, 1.58, materials.innFloorWood, 2.81, floor2Y - 0.09, -3.74, 0, 0, 0, true, true);
-
-  // 2F Stairwell safety balustrade in West Hallway (along z = -2.95, x = -2.75..+0.05)
-  permBatch.addBox(2.85, 0.10, 0.10, materials.houseTimberDark, -1.35, floor2Y + 0.96, -2.98);
-  for (let bx = -2.65; bx <= -0.05; bx += 0.52) {
-    permBatch.addBox(0.06, 0.92, 0.06, materials.houseTimberDark, bx, floor2Y + 0.48, -2.98);
-  }
-
-  // Carved 2F Partition Wall at x = +0.05 separating West Hallway Landing from Room 101
-  const partX = 0.05;
-  const r101DoorZ0 = 0.45;
-  const r101DoorZ1 = 1.57; // 1.12m wide walkable Room 101 doorway
-  const r101DoorH = 2.26;
-  const r101PartGeo = buildCarvedWallGeometry(D - wallT * 1.6, floor2TopY - floor2Y, 0.20, [
+  // Carved 1F Partition Wall at x = +0.15 separating Reception Lobby from Ground-Floor Room 101
+  const partX = 0.15;
+  const r101DoorZ0 = 0.65;
+  const r101DoorZ1 = 2.00; // Exact 1.35m wide flat-threshold walkable & bike-accessible doorway!
+  const r101DoorH = 2.34;
+  const r101PartGeo = buildCarvedWallGeometry(D - wallT * 1.6, floor1TopY - floorY, 0.20, [
     // Remember rotateY(+PI/2) maps local +X -> -Z, so local x in [-r101DoorZ1, -r101DoorZ0] maps to world z in [r101DoorZ0, r101DoorZ1]!
     { x0: -r101DoorZ1, x1: -r101DoorZ0, y0: 0, y1: r101DoorH },
   ]);
   r101PartGeo.rotateY(Math.PI * 0.5);
-  permBatch.add(r101PartGeo, materials.innPlasterInterior, composeMatrix(partX + 0.10, floor2Y, 0), true, true);
+  permBatch.add(r101PartGeo, materials.innPlasterInterior, composeMatrix(partX + 0.10, floorY, 0), true, true);
   r101PartGeo.dispose();
 
-  // Room 101 doorway oak casing & lintel
-  permBatch.addBox(0.24, r101DoorH, 0.09, materials.houseTimberDark, partX, floor2Y + r101DoorH * 0.5, r101DoorZ0 + 0.045);
-  permBatch.addBox(0.24, r101DoorH, 0.09, materials.houseTimberDark, partX, floor2Y + r101DoorH * 0.5, r101DoorZ1 - 0.045);
-  permBatch.addBox(0.26, 0.14, 1.32, materials.houseTimberDark, partX, floor2Y + r101DoorH + 0.05, (r101DoorZ0 + r101DoorZ1) * 0.5);
+  // Room 101 doorway oak casing & lintel (strictly flush flat floor threshold, ZERO lip!)
+  permBatch.addBox(0.24, r101DoorH, 0.09, materials.houseTimberDark, partX, floorY + r101DoorH * 0.5, r101DoorZ0 + 0.045);
+  permBatch.addBox(0.24, r101DoorH, 0.09, materials.houseTimberDark, partX, floorY + r101DoorH * 0.5, r101DoorZ1 - 0.045);
+  permBatch.addBox(0.26, 0.14, 1.54, materials.houseTimberDark, partX, floorY + r101DoorH + 0.05, (r101DoorZ0 + r101DoorZ1) * 0.5);
 
-  // Brass "ROOM 101" plaque mounted on hallway side above Room 101 door
+  // Brass "ROOM 101" plaque mounted on Reception Lobby side above the 1.35m doorway
   const plaqueTex = makePaintedSignTexture('ROOM 101', '', '#4a391e', '#dfb768', '#f8e6ba');
   disposableTextures.push(plaqueTex);
   const plaqueMat = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.36, metalness: 0.72 });
@@ -1218,109 +1250,118 @@ export function buildHeroInnPass4(
       materials.innKeyBrass,
     ],
   );
-  plaqueMesh.position.set(partX - 0.12, floor2Y + r101DoorH + 0.26, (r101DoorZ0 + r101DoorZ1) * 0.5);
+  plaqueMesh.position.set(partX - 0.12, floorY + r101DoorH + 0.26, (r101DoorZ0 + r101DoorZ1) * 0.5);
   room101Group.add(plaqueMesh);
 
-  // INTERACTIVE TOGGLEABLE WOODEN ROOM 101 DOOR (`HERO_INN_ROOM101_DOOR_PIVOT`)
+  // INTERACTIVE TOGGLEABLE 1.24m WIDE WOODEN ROOM 101 DOOR (`HERO_INN_ROOM101_DOOR_PIVOT`)
   const room101DoorPivot = new THREE.Group();
   room101DoorPivot.name = 'HERO_INN_ROOM101_DOOR_PIVOT';
-  room101DoorPivot.position.set(partX + 0.02, floor2Y, r101DoorZ0 + 0.06);
+  room101DoorPivot.position.set(partX + 0.02, floorY, r101DoorZ0 + 0.06);
   const r101DoorBatch = new MaterialBatcher();
-  // Door extends along +Z from hinge (0..+1.00m) when closed (rotation.y = 0)
-  // Swings cleanly INWARD into Room 101 (+X) when rotation.y increases positively (0 -> +1.35 rad)
-  r101DoorBatch.addRoundedBox(0.07, 2.20, 1.00, 0.015, materials.weatheredTimber, 0, 1.10, 0.50);
-  r101DoorBatch.addBox(0.085, 0.07, 0.62, materials.rustedIron, 0, 0.48, 0.32, 0, 0, 0, false, false);
-  r101DoorBatch.addBox(0.085, 0.07, 0.62, materials.rustedIron, 0, 1.72, 0.32, 0, 0, 0, false, false);
-  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(0.06, 1.02, 0.86), false, false);
-  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(-0.06, 1.02, 0.86), false, false);
+  // Door extends along +Z from hinge (0..+1.23m) when closed; swings cleanly inward (+X) into Room 101 when open!
+  r101DoorBatch.addRoundedBox(0.07, 2.28, 1.23, 0.015, materials.weatheredTimber, 0, 1.14, 0.615);
+  r101DoorBatch.addBox(0.098, 0.07, 0.76, materials.rustedIron, 0, 0.48, 0.38, 0, 0, 0, false, false);
+  r101DoorBatch.addBox(0.098, 0.07, 0.76, materials.rustedIron, 0, 1.78, 0.38, 0, 0, 0, false, false);
+  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(0.06, 1.04, 1.08), false, false);
+  r101DoorBatch.add(knobGeo, materials.innKeyBrass, composeMatrix(-0.06, 1.04, 1.08), false, false);
   knobGeo.dispose();
   r101DoorBatch.flushTo(room101DoorPivot, 'ROOM101_DOOR');
   room101Group.add(room101DoorPivot);
 
-  // Exposed 2F Timber Ceiling Beams spanning across Room 101 & Hallway
-  for (const bz of [-3.4, -1.2, 1.0, 3.2]) {
-    permBatch.addBox(W - wallT * 1.5, 0.24, 0.22, materials.houseTimberDark, 0, floor2TopY - 0.14, bz, 0, 0, 0, false, true);
-  }
-
-  // Woven Highland Rug on Room 101 oak floorboards
+  // Woven Highland Rug on Ground-Floor Room 101 oak floorboards (leaves clear flat bike parking bay near doorway!)
   const rugTex = makeWovenRugTexture();
   disposableTextures.push(rugTex);
   const rugMat = new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.90, metalness: 0.0 });
   disposableMats.push(rugMat);
   const rugMesh = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.02, 2.05), rugMat);
   rugMesh.name = 'ROOM101_WOVEN_RUG';
-  rugMesh.position.set(2.35, floor2Y + 0.012, 0.45);
+  rugMesh.position.set(2.65, floorY + 0.012, 0.25);
   rugMesh.receiveShadow = true;
   room101Group.add(rugMesh);
 
-  // Pino's Wooden Bed with Folded Wool Blanket & Pillow (x = +3.95, z = -2.35, headboard North)
+  // Pino's Wooden Bed with Folded Wool Blanket & Pillow on Floor 1 (x = +3.85, z = -2.45, headboard North)
   const bedX = 3.85;
   const bedZ = -2.45;
-  // Oak bed frame, 4 corner posts, tall headboard & footboard
-  permBatch.addRoundedBox(1.56, 0.28, 2.18, 0.02, materials.barrelOak, bedX, floor2Y + 0.34, bedZ);
+  permBatch.addRoundedBox(1.56, 0.28, 2.18, 0.02, materials.barrelOak, bedX, floorY + 0.34, bedZ);
   for (const sx of [-0.74, 0.74]) {
-    permBatch.addRoundedBox(0.11, 1.28, 0.11, 0.015, materials.houseTimberDark, bedX + sx, floor2Y + 0.64, bedZ - 1.06);
-    permBatch.addRoundedBox(0.11, 0.82, 0.11, 0.015, materials.houseTimberDark, bedX + sx, floor2Y + 0.41, bedZ + 1.06);
+    permBatch.addRoundedBox(0.11, 1.28, 0.11, 0.015, materials.houseTimberDark, bedX + sx, floorY + 0.64, bedZ - 1.06);
+    permBatch.addRoundedBox(0.11, 0.82, 0.11, 0.015, materials.houseTimberDark, bedX + sx, floorY + 0.41, bedZ + 1.06);
   }
-  permBatch.addRoundedBox(1.48, 0.74, 0.08, 0.02, materials.weatheredTimber, bedX, floor2Y + 0.82, bedZ - 1.06);
-  permBatch.addRoundedBox(1.48, 0.42, 0.08, 0.02, materials.weatheredTimber, bedX, floor2Y + 0.56, bedZ + 1.06);
-  // Mattress, soft linen sheet, folded terracotta wool blanket & plump pillow
-  permBatch.addRoundedBox(1.42, 0.24, 1.98, 0.05, linenMat, bedX, floor2Y + 0.56, bedZ);
-  permBatch.addRoundedBox(1.46, 0.26, 1.32, 0.05, blanketMat, bedX, floor2Y + 0.59, bedZ + 0.32);
-  // Folded blanket cuff ridge
-  permBatch.addRoundedBox(1.48, 0.11, 0.32, 0.04, blanketMat, bedX, floor2Y + 0.72, bedZ - 0.18);
-  // Pillow
-  permBatch.addRoundedBox(0.86, 0.18, 0.44, 0.07, linenMat, bedX, floor2Y + 0.75, bedZ - 0.70, 0.12, 0, 0);
+  permBatch.addRoundedBox(1.48, 0.74, 0.08, 0.02, materials.weatheredTimber, bedX, floorY + 0.82, bedZ - 1.06);
+  permBatch.addRoundedBox(1.48, 0.42, 0.08, 0.02, materials.weatheredTimber, bedX, floorY + 0.56, bedZ + 1.06);
+  permBatch.addRoundedBox(1.42, 0.24, 1.98, 0.05, linenMat, bedX, floorY + 0.56, bedZ);
+  permBatch.addRoundedBox(1.46, 0.26, 1.32, 0.05, blanketMat, bedX, floorY + 0.59, bedZ + 0.32);
+  permBatch.addRoundedBox(1.48, 0.11, 0.32, 0.04, blanketMat, bedX, floorY + 0.72, bedZ - 0.18);
+  permBatch.addRoundedBox(0.86, 0.18, 0.44, 0.07, linenMat, bedX, floorY + 0.75, bedZ - 0.70, 0.12, 0, 0);
 
-  // Bedside Table with Glowing Brass Oil Lamp (between bed and North window: x = +2.58, z = -3.35)
+  // Bedside Table with Glowing Brass Oil Lamp on Floor 1 (x = +2.62, z = -3.35)
   const btX = 2.62;
   const btZ = -3.35;
-  permBatch.addRoundedBox(0.58, 0.64, 0.52, 0.02, materials.barrelOak, btX, floor2Y + 0.32, btZ);
-  permBatch.addRoundedBox(0.64, 0.06, 0.58, 0.015, materials.houseTimberDark, btX, floor2Y + 0.66, btZ);
-  permBatch.addCylinder(0.08, 0.10, 0.08, 10, materials.innKeyBrass, btX, floor2Y + 0.73, btZ, 0, 0, 0, false, false);
-  permBatch.addCylinder(0.055, 0.075, 0.22, 10, materials.lanternEmissive, btX, floor2Y + 0.87, btZ, 0, 0, 0, false, false);
-  permBatch.addCylinder(0.035, 0.055, 0.06, 10, materials.innKeyBrass, btX, floor2Y + 1.00, btZ, 0, 0, 0, false, false);
+  permBatch.addRoundedBox(0.58, 0.64, 0.52, 0.02, materials.barrelOak, btX, floorY + 0.32, btZ);
+  permBatch.addRoundedBox(0.64, 0.06, 0.58, 0.015, materials.houseTimberDark, btX, floorY + 0.66, btZ);
+  permBatch.addCylinder(0.08, 0.10, 0.08, 10, materials.innKeyBrass, btX, floorY + 0.73, btZ, 0, 0, 0, false, false);
+  permBatch.addCylinder(0.055, 0.075, 0.22, 10, materials.lanternEmissive, btX, floorY + 0.87, btZ, 0, 0, 0, false, false);
+  permBatch.addCylinder(0.035, 0.055, 0.06, 10, materials.innKeyBrass, btX, floorY + 1.00, btZ, 0, 0, 0, false, false);
 
-  // Pino's Travel Desk & Wooden Chair facing the North Main Avenue Window (x = +1.35, z = -3.65)
+  // Pino's Travel Desk & Wooden Chair facing the Ground-Floor North Main Avenue Window (x = +1.32, z = -3.68)
   const tdX = 1.32;
   const tdZ = -3.68;
-  permBatch.addRoundedBox(1.36, 0.08, 0.68, 0.015, materials.houseTimberDark, tdX, floor2Y + 0.76, tdZ);
+  permBatch.addRoundedBox(1.36, 0.08, 0.68, 0.015, materials.houseTimberDark, tdX, floorY + 0.76, tdZ);
   for (const sx of [-0.60, 0.60]) {
     for (const sz of [-0.26, 0.26]) {
-      permBatch.addBox(0.08, 0.74, 0.08, materials.barrelOak, tdX + sx, floor2Y + 0.37, tdZ + sz);
+      permBatch.addBox(0.08, 0.74, 0.08, materials.barrelOak, tdX + sx, floorY + 0.37, tdZ + sz);
     }
   }
-  // Leather travel satchel & journal on travel desk
-  permBatch.addRoundedBox(0.38, 0.045, 0.28, 0.01, linenMat, tdX - 0.16, floor2Y + 0.82, tdZ + 0.02, 0, -0.14, 0, false, false);
-  permBatch.addRoundedBox(0.36, 0.22, 0.22, 0.03, materials.weatheredTimber, tdX + 0.38, floor2Y + 0.90, tdZ - 0.04, 0, 0.24, 0, false, false);
+  permBatch.addRoundedBox(0.38, 0.045, 0.28, 0.01, linenMat, tdX - 0.16, floorY + 0.82, tdZ + 0.02, 0, -0.14, 0, false, false);
+  permBatch.addRoundedBox(0.36, 0.22, 0.22, 0.03, materials.weatheredTimber, tdX + 0.38, floorY + 0.90, tdZ - 0.04, 0, 0.24, 0, false, false);
 
-  // Wooden Chair pulled slightly back from travel desk
   const chX = tdX - 0.05;
   const chZ = tdZ + 0.68;
-  permBatch.addRoundedBox(0.48, 0.06, 0.46, 0.015, materials.barrelOak, chX, floor2Y + 0.46, chZ, 0, 0.18, 0);
+  permBatch.addRoundedBox(0.48, 0.06, 0.46, 0.015, materials.barrelOak, chX, floorY + 0.46, chZ, 0, 0.18, 0);
   for (const sx of [-0.19, 0.19]) {
     for (const sz of [-0.18, 0.18]) {
-      permBatch.addBox(0.055, 0.46, 0.055, materials.houseTimberDark, chX + sx, floor2Y + 0.23, chZ + sz);
+      permBatch.addBox(0.055, 0.46, 0.055, materials.houseTimberDark, chX + sx, floorY + 0.23, chZ + sz);
     }
   }
-  // Chair backrest (facing desk at -Z, backrest sits at +Z side)
-  permBatch.addBox(0.055, 0.52, 0.055, materials.houseTimberDark, chX - 0.19, floor2Y + 0.74, chZ + 0.18);
-  permBatch.addBox(0.055, 0.52, 0.055, materials.houseTimberDark, chX + 0.19, floor2Y + 0.74, chZ + 0.18);
-  permBatch.addRoundedBox(0.46, 0.14, 0.05, 0.01, materials.barrelOak, chX, floor2Y + 0.92, chZ + 0.18);
+  permBatch.addBox(0.055, 0.52, 0.055, materials.houseTimberDark, chX - 0.19, floorY + 0.74, chZ + 0.18);
+  permBatch.addBox(0.055, 0.52, 0.055, materials.houseTimberDark, chX + 0.19, floorY + 0.74, chZ + 0.18);
+  permBatch.addRoundedBox(0.46, 0.14, 0.05, 0.01, materials.barrelOak, chX, floorY + 0.92, chZ + 0.18);
 
-  // Hanging brass lantern + warm bedside PointLight in Room 101
-  addHangingLanternToBatch(permBatch, materials, 2.45, floor2TopY - 0.14, 0.35, 0.52);
+  // Hanging brass lantern + warm bedside PointLight in Ground-Floor Room 101
+  addHangingLanternToBatch(cutBatch, materials, 2.55, floor1TopY - 0.14, 0.45, 0.52);
 
-  const room101Light = new THREE.PointLight(0xffb85e, 11.5, 11.5, 2);
-  room101Light.position.set(btX - 0.1, floor2Y + 1.45, btZ + 0.5);
+  const room101Light = new THREE.PointLight(0xffb85e, 12.0, 12.0, 2);
+  room101Light.position.set(btX - 0.1, floorY + 1.55, btZ + 0.6);
   room101Light.castShadow = false;
   room101Group.add(room101Light);
+
+  // =========================================================================
+  // 3B. 2ND-FLOOR UPSTAIRS LOFT DECK (West Loft in permBatch; East 2F Slab in cutBatch!)
+  // =========================================================================
+  // West 2F Loft Floor Slab (x = -5.56..+0.15, z = -2.95..+4.52) leaving stairwell open at North-West
+  permBatch.addBox(5.71, 0.18, 7.48, materials.innFloorWood, -2.705, floor2Y - 0.09, 0.78, 0, 0, 0, true, true);
+  // North-Center 2F Landing over Hearth (x = -2.05..+0.15, z = -4.52..-2.95)
+  permBatch.addBox(2.20, 0.18, 1.58, materials.innFloorWood, -0.95, floor2Y - 0.09, -3.74, 0, 0, 0, true, true);
+  // Stairwell safety balustrade along z = -2.95, x = -5.25..-2.05
+  permBatch.addBox(3.25, 0.10, 0.10, materials.houseTimberDark, -3.65, floor2Y + 0.96, -2.98);
+  for (let bx = -5.15; bx <= -2.10; bx += 0.60) {
+    permBatch.addBox(0.06, 0.92, 0.06, materials.houseTimberDark, bx, floor2Y + 0.48, -2.98);
+  }
+
+  // East 2F Floor Slab (above Floor 1 Room 101) placed inside cutawayShell so toggling Inn Cutaway
+  // exposes Ground-Floor Room 101 cleanly from above while Blender .glb exports the full 2F intact!
+  cutBatch.addBox(5.42, 0.18, D - wallT * 1.6, materials.innFloorWood, 2.86, floor2Y - 0.09, 0, 0, 0, 0, true, true);
+
+  // Exposed 2F Timber Ceiling Beams (placed inside cutawayShell so cutaway opens top view cleanly)
+  for (const bz of [-3.4, -1.2, 1.0, 3.2]) {
+    cutBatch.addBox(W - wallT * 1.5, 0.24, 0.22, materials.houseTimberDark, 0, floor2TopY - 0.14, bz, 0, 0, 0, false, true);
+  }
 
   // Flush all permanent static batched geometry into permanentShell (~10 draw calls!)
   permBatch.flushTo(permanentShell, 'HERO_INN_PERM');
 
   // =========================================================================
-  // 4. DUAL-FLOOR CUTAWAY SHELL (East 1F/2F Wall, Front 2F Wall, Full Slate Roof & Chimney)
+  // 4. DUAL-FLOOR CUTAWAY SHELL (East 1F/2F Wall, East 2F Floor Deck, Front 2F Wall, Slate Roof & Chimney)
   //    SAFEGUARD #4: Tagged `userData.forceVisibleOnGlbExport = true` so Blender .glb
   //    ALWAYS exports the full closed roof + 2-floor interior intact!
   // =========================================================================

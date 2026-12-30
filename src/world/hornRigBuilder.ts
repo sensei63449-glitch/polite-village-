@@ -9,17 +9,18 @@ import {
   getGroundY,
   registerSolidFootprint,
 } from '../engine/spatialLock';
+import { DEFAULT_RIVER_FLOW_SPEED, getWaterwheelMetrics } from './pass5AlpineRiver';
 
 /**
- * Pass 4.5 — Unmerged HERO_SOUTH_HORN_RIG (Monumental 16m Wooden Waterwheel + Medieval Dark-Oak Rig):
+ * Pass 4.5 + Pass 5 — Unmerged HERO_SOUTH_HORN_RIG (Monumental 16m Wooden Waterwheel + Medieval Dark-Oak Rig):
  * - Massive 16.0m-diameter (radius 8.0m) heavy laminated oak river waterwheel whose 32 wide
- *   paddles plunge deeply into the -42.0m reflective foaming river rapids
+ *   paddles plunge -2.8m deeply into the y = -30.0m fast-flowing glacial river rapids
  * - Flush South Wall stone sluice portal & cliff-hugging waterfall feeding the wheel (ZERO floating concrete chute!)
  * - Heavy grounded medieval dark-oak trestle piers, knee-braced cap beams & battered stone bastion footings
- *   (ZERO thin radio-tower lattice!) — material-bucketed to ~13 total draw calls (saving ~285 draw calls!)
+ *   (ZERO thin radio-tower lattice!) — material-bucketed to ~13 total draw calls
  * - Massive 15.0m oxidized brass war-horn aimed STRICTLY INWARD (-Z over the South Wall toward rooftops)
  *   at exact +25.0° upward elevation
- * - Synthesized Web Audio blast test + animated splash foam & shockwave rings (excludeFromGlbExport = true)
+ * - Synthesized Web Audio blast test + animated splash foam, localized waterwheel mist & shockwave rings (excludeFromGlbExport = true)
  */
 
 export interface HornAimAuditSample {
@@ -33,7 +34,7 @@ export interface HornRigBuildResult {
   hornRigRoot: THREE.Group;
   triggerBlast: () => void;
   isBlasting: () => boolean;
-  update: (dt: number, elapsedSec: number) => void;
+  update: (dt: number, elapsedSec: number, riverFlowSpeed?: number) => void;
   dispose: () => void;
 }
 
@@ -305,13 +306,14 @@ export function buildHeroSouthHornRig(
   rig.name = 'HERO_SOUTH_HORN_RIG';
   hornRigRoot.add(rig);
 
-  // Anchor site outside South Wall (z = +160m) overlooking the -42.0m foaming reflective river canyon
+  // Anchor site outside South Wall (z = +160m) overlooking the y = -30.0m fast-flowing glacial river canyon
   const rigX = 24.0;
   const riverZ = getCanyonCenterZ(rigX); // ~214m
   const wheelX = 10.5; // Monumental 16m waterwheel churning directly in the canyon river rapids
   const wheelZ = Math.min(riverZ - 14.0, 194.5);
-  const wheelRadius = 8.0; // MASSIVE 16.0m diameter wooden mill wheel!
-  const wheelCenterY = RIVER_WATER_Y + 5.2; // -36.8m -> bottom paddles plunge -2.8m into the -42.0m river!
+  const wheelMetrics = getWaterwheelMetrics(RIVER_WATER_Y);
+  const wheelRadius = wheelMetrics.radius; // MASSIVE 16.0m diameter wooden mill wheel!
+  const wheelCenterY = wheelMetrics.centerY; // -24.8m -> bottom paddles plunge -2.8m into the -30.0m river!
 
   const staticMerger = new LocalMaterialMerger();
   const wheelMerger = new LocalMaterialMerger();
@@ -402,10 +404,10 @@ export function buildHeroSouthHornRig(
     [TOWN_APOTHEM + 1.2, -0.4],
     [TOWN_APOTHEM + 7.5, getGroundY(wheelX, TOWN_APOTHEM + 7.5) + 0.35],
     [TOWN_APOTHEM + 14.5, getGroundY(wheelX, TOWN_APOTHEM + 14.5) + 0.45],
-    [wheelZ - 12.0, -14.0],
+    [wheelZ - 11.5, -10.2],
     [wheelZ - 7.8, wheelCenterY + 6.4],
     [wheelZ - 5.4, wheelCenterY + 2.0],
-    [wheelZ - 3.6, RIVER_WATER_Y - 0.5],
+    [wheelZ - 3.6, RIVER_WATER_Y - 0.6],
   ];
   const wfVerts: number[] = [];
   const wfUvs: number[] = [];
@@ -442,9 +444,9 @@ export function buildHeroSouthHornRig(
   const wheelAssembly = new THREE.Group();
   wheelAssembly.name = 'HERO_WATERWHEEL_ASSEMBLY';
 
-  // Massive battered limestone masonry river piers rooted deep into the -48m riverbed
+  // Massive battered limestone masonry river piers rooted deep into the -43.2m carved riverbed
   for (const sx of [-3.35, 3.35]) {
-    const pierBottom = RIVER_WATER_Y - 7.5;
+    const pierBottom = RIVER_WATER_Y - 14.5;
     const pierTop = wheelCenterY + 1.8;
     const pierH = pierTop - pierBottom;
     // Lower splayed cutwater masonry plinth
@@ -643,47 +645,66 @@ export function buildHeroSouthHornRig(
   wheelMerger.flushTo(waterwheelPivot, 'WATERWHEEL_16M');
   wheelAssembly.add(waterwheelPivot);
 
-  // Animated churning plunge-pool splash rings & rising river spray around the 16m wheel base (excludeFromGlbExport = true!)
+  // Animated churning plunge-pool splash rings & light localized mist spray beneath the 16m wheel (excludeFromGlbExport = true!)
   const splashGroup = new THREE.Group();
   splashGroup.name = 'WATERWHEEL_SPLASH_FOAM';
   splashGroup.userData.excludeFromGlbExport = true;
 
   const splashRingOuter = new THREE.Mesh(
-    new THREE.RingGeometry(2.6, 8.8, 24),
+    new THREE.RingGeometry(2.4, 9.6, 28),
     materials.waterfallFoam,
   );
   splashRingOuter.rotation.x = -Math.PI * 0.5;
-  splashRingOuter.position.set(wheelX, RIVER_WATER_Y + 0.22, wheelZ);
+  splashRingOuter.position.set(wheelX + 0.8, RIVER_WATER_Y + 0.18, wheelZ);
   splashRingOuter.userData.excludeFromGlbExport = true;
   splashGroup.add(splashRingOuter);
 
   const splashRingInner = new THREE.Mesh(
-    new THREE.CircleGeometry(5.8, 20),
+    new THREE.CircleGeometry(6.4, 24),
     materials.waterfallFoam,
   );
   splashRingInner.rotation.x = -Math.PI * 0.5;
-  splashRingInner.position.set(wheelX + 2.5, RIVER_WATER_Y + 0.28, wheelZ + 0.6);
+  splashRingInner.position.set(wheelX + 2.8, RIVER_WATER_Y + 0.24, wheelZ + 0.4);
   splashRingInner.userData.excludeFromGlbExport = true;
   splashGroup.add(splashRingInner);
 
-  // Rising spray plume sheets flanking the churning paddles
+  // Soft feathered radial CanvasTexture for light localized plunge-pool mist & whitewater spray plumes
+  const sprayCanvas = document.createElement('canvas');
+  sprayCanvas.width = 128;
+  sprayCanvas.height = 128;
+  const sCtx = sprayCanvas.getContext('2d')!;
+  const sGrad = sCtx.createRadialGradient(64, 68, 8, 64, 64, 60);
+  sGrad.addColorStop(0.0, 'rgba(245, 251, 255, 0.72)');
+  sGrad.addColorStop(0.45, 'rgba(224, 238, 248, 0.34)');
+  sGrad.addColorStop(0.8, 'rgba(205, 224, 238, 0.10)');
+  sGrad.addColorStop(1.0, 'rgba(200, 220, 235, 0.0)');
+  sCtx.fillStyle = sGrad;
+  sCtx.fillRect(0, 0, 128, 128);
+  const sprayTex = new THREE.CanvasTexture(sprayCanvas);
+  sprayTex.colorSpace = THREE.SRGBColorSpace;
+
   const sprayMat = new THREE.MeshBasicMaterial({
-    color: 0xdce6ec,
+    map: sprayTex,
+    color: 0xeaf4fc,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.52,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
   const sprayPlanes: THREE.Mesh[] = [];
-  const sprayGeo = new THREE.PlaneGeometry(6.8, 5.4);
-  for (let i = 0; i < 3; i++) {
+  const sprayGeo = new THREE.PlaneGeometry(8.8, 6.4);
+  const sprayConfigs: Array<{ ox: number; oy: number; oz: number; ry: number; sx: number }> = [
+    { ox: -1.8, oy: 2.3, oz: -3.6, ry: -0.52, sx: 1.05 },
+    { ox: 1.2, oy: 2.8, oz: 4.4, ry: 0.25, sx: 1.18 },
+    { ox: 4.6, oy: 2.1, oz: 1.8, ry: 0.68, sx: 1.25 },
+    { ox: 7.4, oy: 1.8, oz: -1.4, ry: -0.35, sx: 1.1 },
+  ];
+  for (let i = 0; i < sprayConfigs.length; i++) {
+    const cfg = sprayConfigs[i];
     const sp = new THREE.Mesh(sprayGeo, sprayMat);
-    sp.position.set(
-      wheelX + (i - 1) * 2.2,
-      RIVER_WATER_Y + 2.2 + (i % 2) * 0.8,
-      wheelZ + (i === 1 ? 4.8 : -4.2),
-    );
-    sp.rotation.y = (i - 1) * 0.55;
+    sp.position.set(wheelX + cfg.ox, RIVER_WATER_Y + cfg.oy, wheelZ + cfg.oz);
+    sp.rotation.y = cfg.ry;
+    sp.scale.set(cfg.sx, 1.0, 1.0);
     sp.userData.excludeFromGlbExport = true;
     splashGroup.add(sp);
     sprayPlanes.push(sp);
@@ -1135,6 +1156,8 @@ export function buildHeroSouthHornRig(
   };
   hornRigRoot.userData.hornAimAuditSample = auditSample;
   hornRigRoot.userData.waterwheelDiameterM = wheelRadius * 2;
+  hornRigRoot.userData.waterwheelCenterY = wheelCenterY;
+  hornRigRoot.userData.waterwheelPaddleBottomY = wheelMetrics.paddleBottomY;
 
   registerSolidFootprint({
     id: 'hero_south_horn_rig',
@@ -1148,9 +1171,11 @@ export function buildHeroSouthHornRig(
     allowWallContact: true,
   });
 
-  // Live blast-test animation state
+  // Live blast-test & continuous flow-integrated wheel animation state
   let blastElapsed = -1;
   const blastDuration = 3.6;
+  let wheelAngle = 0;
+  let splashPhase = 0;
 
   function triggerBlast(): void {
     blastElapsed = 0;
@@ -1158,19 +1183,32 @@ export function buildHeroSouthHornRig(
     playSynthesizedWarHorn();
   }
 
-  function update(dt: number, elapsedSec: number): void {
-    // 1. Heavy monumental rotation of the 16.0m wooden river waterwheel
-    waterwheelPivot.rotation.x = -elapsedSec * 0.42;
+  function update(
+    dt: number,
+    _elapsedSec: number,
+    riverFlowSpeed = DEFAULT_RIVER_FLOW_SPEED,
+  ): void {
+    const safeDt = Math.min(Math.max(dt, 0), 0.1);
+    const speed = Math.max(0.2, riverFlowSpeed);
+    wheelAngle += safeDt * 0.34 * speed;
+    splashPhase += safeDt * speed;
 
-    // 2. Churning splash foam & mist animation at the waterwheel plunge pool
-    splashRingOuter.rotation.z = elapsedSec * 0.35;
-    const pulseA = 1.0 + Math.sin(elapsedSec * 2.8) * 0.07;
+    // 1. Heavy monumental rotation of the 16.0m wooden river waterwheel locked to river current speed
+    waterwheelPivot.rotation.x = -wheelAngle;
+
+    // 2. Churning splash foam & light rising mist animation at the waterwheel plunge pool
+    splashRingOuter.rotation.z = splashPhase * 0.42;
+    const pulseA = 1.0 + Math.sin(splashPhase * 2.6) * 0.09;
     splashRingOuter.scale.set(pulseA, pulseA, 1);
-    const pulseB = 0.94 + Math.cos(elapsedSec * 3.6) * 0.09;
+    const pulseB = 0.94 + Math.cos(splashPhase * 3.4) * 0.11;
     splashRingInner.scale.set(pulseB, pulseB, 1);
     for (let i = 0; i < sprayPlanes.length; i++) {
       const sp = sprayPlanes[i];
-      sp.position.y = RIVER_WATER_Y + 2.2 + Math.sin(elapsedSec * 2.2 + i * 2.1) * 0.55;
+      const cfg = sprayConfigs[i];
+      sp.position.y =
+        RIVER_WATER_Y + cfg.oy + Math.sin(splashPhase * 2.1 + i * 1.65) * 0.65;
+      const swayScale = 0.92 + Math.cos(splashPhase * 1.8 + i * 1.3) * 0.14;
+      sp.scale.set(cfg.sx * swayScale, swayScale, 1.0);
     }
 
     // 3. Horn blast recoil vibration & staggered expanding acoustic shockwave rings
@@ -1215,6 +1253,7 @@ export function buildHeroSouthHornRig(
       ringGeo.dispose();
       sprayGeo.dispose();
       sprayMat.dispose();
+      sprayTex.dispose();
       for (const r of shockRings) r.mat.dispose();
     },
   };

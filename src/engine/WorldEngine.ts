@@ -44,6 +44,11 @@ import {
   type HeroInnBuildResult,
 } from '../world/heroInnBuilder';
 import { buildOuterBiome } from '../world/outerBiomeBuilder';
+import {
+  DEFAULT_RIVER_FLOW_SPEED,
+  MAX_RIVER_FLOW_SPEED,
+  MIN_RIVER_FLOW_SPEED,
+} from '../world/pass5AlpineRiver';
 
 /**
  * Core Pass 1 World Studio Engine for "A Very Polite City".
@@ -65,6 +70,9 @@ const _targetLook = new THREE.Vector3();
 const _lookMat = new THREE.Matrix4();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _sunScratch = new THREE.Vector3();
+const _sunColorScratch = new THREE.Color();
+const _riverSkyScratch = new THREE.Color();
+const _snowGlowScratch = new THREE.Color();
 
 function detectSoftwareWebGL(): boolean {
   const probeCanvas = document.createElement('canvas');
@@ -106,6 +114,7 @@ export class WorldEngine {
   private setBlossomDensityFn: ((density01: number) => void) | null = null;
   private setShutterClosureFn: ((closure01: number) => void) | null = null;
   private setDoorOpenFactorFn: ((open01: number) => void) | null = null;
+  private setEastGateOpenFactorFn: ((open01: number) => void) | null = null;
   private setPotteryCartStateFn: ((state: PotteryCartState) => void) | null = null;
   private hornRig: HornRigBuildResult;
   private heroInn: HeroInnBuildResult;
@@ -125,6 +134,7 @@ export class WorldEngine {
   private room101DoorCurrent = 1;
   private room101DoorTarget = 1;
   private windStrength = 0.58;
+  private riverFlowSpeed = DEFAULT_RIVER_FLOW_SPEED;
 
   private renderMode: RenderMode = 'smooth';
   private cameraMode: CameraMode = TELEPORT_BOOKMARKS[0].preferredMode ?? 'fly';
@@ -209,6 +219,9 @@ export class WorldEngine {
     this.materials.updateSunLighting(
       this.skyRig.getSunDirection(_sunScratch),
       this.skyRig.getSunIntensityNorm(),
+      this.skyRig.getSunColor(_sunColorScratch),
+      this.skyRig.getRiverSkyColor(_riverSkyScratch),
+      this.skyRig.getSnowAlpenglow(_snowGlowScratch),
     );
 
     // 3. Macro World Shell (Pass 1 + Pass 4.5 Reflective River & Stepped Cliff Ledges)
@@ -217,8 +230,9 @@ export class WorldEngine {
     this.updateMistFn = updateMist;
     this.scene.add(terrainGroup);
 
-    const { fortressGroup, lanternLights } = buildOctagonalFortress(this.materials);
+    const { fortressGroup, lanternLights, setEastGateOpenFactor } = buildOctagonalFortress(this.materials);
     this.lanternLights = lanternLights;
+    this.setEastGateOpenFactorFn = setEastGateOpenFactor;
     this.scene.add(fortressGroup);
 
     // 4. Pass 2 — Populate ALL 12 Radial Urban Blocks + 4 Archway Bridges + Reserved Hero Inn Pad
@@ -308,6 +322,9 @@ export class WorldEngine {
     this.materials.updateSunLighting(
       this.skyRig.getSunDirection(_sunScratch),
       this.skyRig.getSunIntensityNorm(),
+      this.skyRig.getSunColor(_sunColorScratch),
+      this.skyRig.getRiverSkyColor(_riverSkyScratch),
+      this.skyRig.getSnowAlpenglow(_snowGlowScratch),
     );
     this.materials.updateCameraPos(this.camera.position);
     this.outerBiomeUpdateFn?.(0.016, 0, this.windStrength, this.camera.position);
@@ -620,15 +637,15 @@ export class WorldEngine {
     this.materials.updateSunLighting(
       this.skyRig.getSunDirection(_sunScratch),
       this.skyRig.getSunIntensityNorm(),
+      this.skyRig.getSunColor(_sunColorScratch),
+      this.skyRig.getRiverSkyColor(_riverSkyScratch),
+      this.skyRig.getSnowAlpenglow(_snowGlowScratch),
     );
     // Automatic town curfew rules:
-    // - At Night: ALL windows slam tightly shut and ALL street doors close.
-    // - At Dusk: Street doors close as evening falls.
+    // - At Dusk Lockdown & Night: ALL windows slam tightly shut and ALL street doors close.
     // - During Daytime (Sunlit / Overcast / Sunset): Shutters open and select street/shop doors swing open.
-    if (preset === 'night') {
+    if (preset === 'night' || preset === 'dusk') {
       this.shutterTarget = 1;
-      this.doorOpenTarget = 0;
-    } else if (preset === 'dusk') {
       this.doorOpenTarget = 0;
     } else {
       this.shutterTarget = 0;
@@ -638,6 +655,7 @@ export class WorldEngine {
 
   public setShutterState(state: ShutterState): void {
     this.shutterTarget = state === 'slammed' ? 1 : 0;
+    this.doorOpenTarget = state === 'slammed' ? 0 : 1;
   }
 
   public setPotteryCartState(state: PotteryCartState): void {
@@ -706,6 +724,13 @@ export class WorldEngine {
   public setWindStrength(strength: number): void {
     this.windStrength = Math.max(0, Math.min(1, strength));
     this.materials.updateWind(this.elapsedSec, this.windStrength);
+  }
+
+  public setRiverFlowSpeed(speed: number): void {
+    this.riverFlowSpeed = Math.max(
+      MIN_RIVER_FLOW_SPEED,
+      Math.min(MAX_RIVER_FLOW_SPEED, speed),
+    );
   }
 
   public setGodRaysEnabled(enabled: boolean): void {
@@ -1007,8 +1032,8 @@ export class WorldEngine {
     // 1. Update damped camera navigation
     this.updateCamera(dt);
 
-    // 2. Update reflective river rapids, rolling wind shaders, 90m shadow camera pos, drifting leaves, 16m waterwheel & canyon mist
-    this.materials.updateRiverFlow(this.elapsedSec);
+    // 2. Update fast-flowing glacial river rapids, rolling wind shaders, 90m shadow camera pos, drifting leaves & 16m waterwheel
+    this.materials.updateRiverFlow(dt, this.elapsedSec, this.riverFlowSpeed);
     this.materials.updateWind(this.elapsedSec, this.windStrength);
     this.materials.updateCameraPos(this.camera.position);
     this.outerBiomeUpdateFn?.(
@@ -1017,7 +1042,7 @@ export class WorldEngine {
       this.windStrength,
       this.camera.position,
     );
-    this.hornRig.update(dt, this.elapsedSec);
+    this.hornRig.update(dt, this.elapsedSec, this.riverFlowSpeed);
     this.updateMistFn?.(this.elapsedSec);
 
     // 2b. Smoothly damp rotatable wooden shutters across town houses AND Hero Inn Room 101
@@ -1035,9 +1060,9 @@ export class WorldEngine {
       this.heroInn.setShutterClosure(this.shutterCurrent);
     }
 
-    // 2b-ii. Smoothly damp arched street doors (Daytime open <-> Dusk/Night closed)
+    // 2b-ii. Smoothly damp arched street doors & matching East Gatehouse portcullis/doors (Daytime/Sunset open <-> Dusk/Night closed)
     if (
-      this.setDoorOpenFactorFn &&
+      (this.setDoorOpenFactorFn || this.setEastGateOpenFactorFn) &&
       Math.abs(this.doorOpenTarget - this.doorOpenCurrent) > 0.0005
     ) {
       this.doorOpenCurrent = THREE.MathUtils.damp(
@@ -1049,7 +1074,8 @@ export class WorldEngine {
       if (Math.abs(this.doorOpenTarget - this.doorOpenCurrent) < 0.002) {
         this.doorOpenCurrent = this.doorOpenTarget;
       }
-      this.setDoorOpenFactorFn(this.doorOpenCurrent);
+      this.setDoorOpenFactorFn?.(this.doorOpenCurrent);
+      this.setEastGateOpenFactorFn?.(this.doorOpenCurrent);
     }
 
     // 2b-iii. Smoothly damp interactive 2nd-floor Room 101 wooden door

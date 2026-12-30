@@ -10,6 +10,11 @@ import {
 } from '../engine/spatialLock';
 import type { BuildingFrontageAnchor } from './townBlocksBuilder';
 import type { PotteryCartState } from '../types/world';
+import {
+  CITY_STREET_STYLES,
+  sampleCityStreetProfile,
+  type CityStreetStyle,
+} from './roadProfile';
 
 /**
  * Pass 3 — Street Micro-Detail, Cambered Roads & Curbs, Market Square, Hero Pottery Cart,
@@ -41,7 +46,11 @@ const ROAD_EDGE_Y = 0.025;
 const ROAD_CROWN_DELTA = 0.12; // Center crown reaches y = +0.145m
 const CURB_TOP_Y = 0.185;
 
-function normalizeForMerge(raw: THREE.BufferGeometry, withColor = false): THREE.BufferGeometry {
+function normalizeForMerge(
+  raw: THREE.BufferGeometry,
+  withColor = false,
+  withRoadProfile = false,
+): THREE.BufferGeometry {
   const g = raw.index ? raw.toNonIndexed() : raw.clone();
   if (!g.attributes.normal) g.computeVertexNormals();
   if (!g.attributes.uv) {
@@ -53,8 +62,25 @@ function normalizeForMerge(raw: THREE.BufferGeometry, withColor = false): THREE.
     const cols = new Float32Array(count * 3).fill(1.0);
     g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   }
+  if (withRoadProfile && !g.attributes.aRoadProfile) {
+    const count = g.attributes.position.count;
+    const prof = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      prof[i * 4] = 0.5;
+      prof[i * 4 + 1] = 0.2;
+      prof[i * 4 + 2] = 0.35;
+      prof[i * 4 + 3] = 0.0;
+    }
+    g.setAttribute('aRoadProfile', new THREE.BufferAttribute(prof, 4));
+  }
   for (const key of Object.keys(g.attributes)) {
-    if (key !== 'position' && key !== 'normal' && key !== 'uv' && (!withColor || key !== 'color')) {
+    if (
+      key !== 'position' &&
+      key !== 'normal' &&
+      key !== 'uv' &&
+      (!withColor || key !== 'color') &&
+      (!withRoadProfile || key !== 'aRoadProfile')
+    ) {
       g.deleteAttribute(key);
     }
   }
@@ -95,8 +121,9 @@ function createCamberedRoadGeometry(
   z1: number,
   width: number,
   lengthSegs: number,
-  crossSegs = 8,
+  crossSegs = 10,
   crownDelta = ROAD_CROWN_DELTA,
+  style: CityStreetStyle = CITY_STREET_STYLES.main_ave,
 ): THREE.BufferGeometry {
   const dx = x1 - x0;
   const dz = z1 - z0;
@@ -111,6 +138,7 @@ function createCamberedRoadGeometry(
   const positions = new Float32Array(rows * cols * 3);
   const uvs = new Float32Array(rows * cols * 2);
   const colors = new Float32Array(rows * cols * 3);
+  const roadProfiles = new Float32Array(rows * cols * 4);
   const indices: number[] = [];
 
   for (let i = 0; i < rows; i++) {
@@ -125,28 +153,36 @@ function createCamberedRoadGeometry(
       const wx = cx + nx * lat;
       const wz = cz + nz * lat;
 
-      // Quadratic camber crown: +0.025m at gutter edges -> +0.145m at center crown
       const edgeNorm = (u - 0.5) * 2.0; // -1..+1
-      const crown = crownDelta * (1.0 - edgeNorm * edgeNorm);
-      const wy = ROAD_EDGE_Y + crown;
+      const prof = sampleCityStreetProfile(wx, wz, u, ROAD_EDGE_Y, crownDelta, style);
 
       const idx = i * cols + j;
       positions[idx * 3] = wx;
-      positions[idx * 3 + 1] = wy;
+      positions[idx * 3 + 1] = prof.wy;
       positions[idx * 3 + 2] = wz;
 
-      // Stretch tile V over ~11m per repeat so cobbles stay crisp while world-space vertex colors break all macro repetition
+      // Stretch tile V over ~11m per repeat so cobbles stay crisp while world-space mud/puddle profiles break all repetition
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = distAlong / 11.2;
 
-      // Multi-octave non-repeating world-space dampness & gutter patina modulation
+      roadProfiles[idx * 4] = u;
+      roadProfiles[idx * 4 + 1] = prof.rutWeight;
+      roadProfiles[idx * 4 + 2] = prof.mudPocket;
+      roadProfiles[idx * 4 + 3] = style.archetypeId;
+
+      // Multi-octave non-repeating world-space dampness, muddy ruts & per-street patina modulation
       const macroDamp = fbm2D(wx * 0.048 + 11.3, wz * 0.048 + 4.7, 4, 8801);
       const midVar = fbm2D(wx * 0.13 - 2.1, wz * 0.13 + 7.9, 3, 3313);
       const gutterDark = Math.pow(Math.abs(edgeNorm), 2.0) * 0.16;
-      const shade = Math.max(0.68, Math.min(1.06, 0.94 + (macroDamp - 0.5) * 0.24 + (midVar - 0.5) * 0.12 - gutterDark));
-      colors[idx * 3] = shade;
-      colors[idx * 3 + 1] = shade * 1.01;
-      colors[idx * 3 + 2] = shade * 1.03;
+      const mudDark = prof.mudPocket * 0.18;
+      const shade = Math.max(
+        0.58,
+        Math.min(1.06, 0.95 + (macroDamp - 0.5) * 0.24 + (midVar - 0.5) * 0.12 - gutterDark - mudDark),
+      );
+      const warmMudBias = prof.mudPocket * 0.08;
+      colors[idx * 3] = Math.min(1.0, shade * (1.0 + warmMudBias));
+      colors[idx * 3 + 1] = shade * (0.99 - warmMudBias * 0.25);
+      colors[idx * 3 + 2] = shade * (0.99 - warmMudBias * 0.85);
     }
   }
 
@@ -165,6 +201,7 @@ function createCamberedRoadGeometry(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aRoadProfile', new THREE.BufferAttribute(roadProfiles, 4));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -172,19 +209,44 @@ function createCamberedRoadGeometry(
 
 /**
  * Builds all cambered cobblestone street beds (Main Ave, Gate Plaza, 6 radial spokes) merged into 1 mesh.
+ * Each street type carries a distinct archetype (heavy wagon ruts, shaded mossy lanes, muddy back-alleys, churned gate plaza).
  */
 function buildCamberedRoadNetwork(materials: WorldMaterialBank): THREE.Mesh {
   const buckets: THREE.BufferGeometry[] = [];
 
-  // 1. Main Avenue West (-152 to -27.5) & East (+27.5 to +152): exact 9.0m driving width
-  buckets.push(normalizeForMerge(createCamberedRoadGeometry(-152, 0, -27.5, 0, 9.0, 44, 8), true));
-  buckets.push(normalizeForMerge(createCamberedRoadGeometry(27.5, 0, 152, 0, 9.0, 44, 8), true));
+  // 1. Main Avenue West (-152 to -27.5) & East (+27.5 to +152): exact 9.0m driving width with heavy muddy wagon tracks
+  buckets.push(
+    normalizeForMerge(
+      createCamberedRoadGeometry(-152, 0, -27.5, 0, 9.0, 48, 10, ROAD_CROWN_DELTA, CITY_STREET_STYLES.main_ave),
+      true,
+      true,
+    ),
+  );
+  buckets.push(
+    normalizeForMerge(
+      createCamberedRoadGeometry(27.5, 0, 152, 0, 9.0, 48, 10, ROAD_CROWN_DELTA, CITY_STREET_STYLES.main_ave),
+      true,
+      true,
+    ),
+  );
 
-  // 2. North & South Radial Avenues (9.0m width matching the N/S archway bridges)
-  buckets.push(normalizeForMerge(createCamberedRoadGeometry(0, -148, 0, -27.5, 9.0, 38, 8), true));
-  buckets.push(normalizeForMerge(createCamberedRoadGeometry(0, 27.5, 0, 148, 9.0, 38, 8), true));
+  // 2. North & South Radial Avenues (9.0m shaded mossy lanes with damp slate gutters)
+  buckets.push(
+    normalizeForMerge(
+      createCamberedRoadGeometry(0, -148, 0, -27.5, 9.0, 40, 10, ROAD_CROWN_DELTA, CITY_STREET_STYLES.ns_lane),
+      true,
+      true,
+    ),
+  );
+  buckets.push(
+    normalizeForMerge(
+      createCamberedRoadGeometry(0, 27.5, 0, 148, 9.0, 40, 10, ROAD_CROWN_DELTA, CITY_STREET_STYLES.ns_lane),
+      true,
+      true,
+    ),
+  );
 
-  // 3. 4 Diagonal Radial Spokes (NE, SE, SW, NW — 6.0m cambered cobble lanes)
+  // 3. 4 Diagonal Radial Spokes (NE, SE, SW, NW — 6.0m older, muddier back-alleys with wide gutter puddles)
   for (const ang of [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75]) {
     const dx = Math.cos(ang);
     const dz = Math.sin(ang);
@@ -192,15 +254,30 @@ function buildCamberedRoadNetwork(materials: WorldMaterialBank): THREE.Mesh {
     const r1 = WALL_INNER_APOTHEM - 4.5;
     buckets.push(
       normalizeForMerge(
-        createCamberedRoadGeometry(dx * r0, dz * r0, dx * r1, dz * r1, 6.0, 32, 6, 0.09),
+        createCamberedRoadGeometry(
+          dx * r0,
+          dz * r0,
+          dx * r1,
+          dz * r1,
+          6.0,
+          34,
+          8,
+          0.09,
+          CITY_STREET_STYLES.diagonal_alley,
+        ),
+        true,
         true,
       ),
     );
   }
 
-  // 4. West Gate Plaza cambered staging court (-150 to -118, width 34m, gentle +0.06m crown)
+  // 4. West Gate Plaza cambered staging court (-150 to -118, width 34m, churned wagon mud & mirror puddles)
   buckets.push(
-    normalizeForMerge(createCamberedRoadGeometry(-150.5, 0, -118.5, 0, 34.0, 12, 10, 0.05), true),
+    normalizeForMerge(
+      createCamberedRoadGeometry(-150.5, 0, -118.5, 0, 34.0, 14, 12, 0.05, CITY_STREET_STYLES.gate_plaza),
+      true,
+      true,
+    ),
   );
 
   const merged = mergeGeometries(buckets, false)!;

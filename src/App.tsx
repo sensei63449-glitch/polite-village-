@@ -18,6 +18,7 @@ import {
 } from './types/world';
 import { ControlDock } from './ui/ControlDock';
 import { ViewportCanvas } from './ui/ViewportCanvas';
+import { DEFAULT_RIVER_FLOW_SPEED } from './world/pass5AlpineRiver';
 
 const INITIAL_TELEMETRY: EngineTelemetry = {
   x: TELEPORT_BOOKMARKS[0].position[0],
@@ -56,6 +57,7 @@ export default function App() {
   const [room101DoorOpen, setRoom101DoorOpen] = useState(true);
   const [wetness, setWetness] = useState(0.72);
   const [windStrength, setWindStrength] = useState(0.58);
+  const [riverFlowSpeed, setRiverFlowSpeed] = useState(DEFAULT_RIVER_FLOW_SPEED);
   const [godRaysEnabled, setGodRaysEnabled] = useState(true);
   const [blossomDensity, setBlossomDensity] = useState(0.85);
   const [flySpeed, setFlySpeed] = useState(28);
@@ -126,7 +128,7 @@ export default function App() {
 
   const handleTimeOfDayChange = useCallback((preset: TimeOfDayPreset) => {
     setTimeOfDay(preset);
-    if (preset === 'night') {
+    if (preset === 'night' || preset === 'dusk') {
       setShutterState('slammed');
     } else if (preset === 'sunlit' || preset === 'overcast' || preset === 'sunset') {
       setShutterState('open');
@@ -178,6 +180,11 @@ export default function App() {
   const handleWindStrengthChange = useCallback((val: number) => {
     setWindStrength(val);
     engineRef.current?.setWindStrength(val);
+  }, []);
+
+  const handleRiverFlowSpeedChange = useCallback((val: number) => {
+    setRiverFlowSpeed(val);
+    engineRef.current?.setRiverFlowSpeed(val);
   }, []);
 
   const handleGodRaysChange = useCallback((enabled: boolean) => {
@@ -374,6 +381,8 @@ export default function App() {
         onWetnessChange={handleWetnessChange}
         windStrength={windStrength}
         onWindStrengthChange={handleWindStrengthChange}
+        riverFlowSpeed={riverFlowSpeed}
+        onRiverFlowSpeedChange={handleRiverFlowSpeedChange}
         godRaysEnabled={godRaysEnabled}
         onGodRaysChange={handleGodRaysChange}
         blossomDensity={blossomDensity}

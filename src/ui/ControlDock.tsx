@@ -24,6 +24,7 @@ import {
   SunMedium,
   UserCheck,
   Volume2,
+  Waves,
   Wind,
 } from 'lucide-react';
 import {
@@ -67,6 +68,8 @@ interface ControlDockProps {
   onWetnessChange: (val: number) => void;
   windStrength: number;
   onWindStrengthChange: (val: number) => void;
+  riverFlowSpeed: number;
+  onRiverFlowSpeedChange: (val: number) => void;
   godRaysEnabled: boolean;
   onGodRaysChange: (enabled: boolean) => void;
   blossomDensity: number;
@@ -148,6 +151,8 @@ export function ControlDock({
   onWetnessChange,
   windStrength,
   onWindStrengthChange,
+  riverFlowSpeed,
+  onRiverFlowSpeedChange,
   godRaysEnabled,
   onGodRaysChange,
   blossomDensity,
@@ -645,17 +650,37 @@ export function ControlDock({
                 </button>
               </div>
 
-              {/* Row 3: Compact Meadow & Canopy Tuning Group (Wind Gust, God Rays Toggle, Blossom Field Density) */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/8 bg-[#131820]/90 px-3 py-2">
+              {/* Row 3: Compact Meadow, Canopy & River Tuning Group */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-white/8 bg-[#131820]/90 px-3 py-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap">
-                  Meadow &amp; Canopy
+                  Meadow &amp; River
                 </span>
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3.5">
+                  {/* River Flow Speed */}
+                  <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                    <span className="inline-flex items-center gap-1 text-slate-400 whitespace-nowrap">
+                      <Waves className="h-3.5 w-3.5 text-[#38bdf8]" />
+                      <span>River Flow</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={2.5}
+                      step={0.05}
+                      value={riverFlowSpeed}
+                      onChange={(e) => onRiverFlowSpeedChange(Number(e.target.value))}
+                      className="studio-slider w-20"
+                    />
+                    <span className="font-mono tabular-nums text-[11px] text-slate-200 w-8 text-right">
+                      {riverFlowSpeed.toFixed(1)}×
+                    </span>
+                  </label>
+
                   {/* Wind Gust Strength */}
                   <label className="flex items-center gap-1.5 text-xs text-slate-300">
                     <span className="inline-flex items-center gap-1 text-slate-400 whitespace-nowrap">
                       <Wind className="h-3.5 w-3.5 text-[#e5a042]" />
-                      <span>Wind Gust</span>
+                      <span>Wind</span>
                     </span>
                     <input
                       type="range"
@@ -664,7 +689,7 @@ export function ControlDock({
                       step={0.02}
                       value={windStrength}
                       onChange={(e) => onWindStrengthChange(Number(e.target.value))}
-                      className="studio-slider w-20"
+                      className="studio-slider w-16"
                     />
                     <span className="font-mono tabular-nums text-[11px] text-slate-200 w-8 text-right">
                       {Math.round(windStrength * 100)}%
@@ -716,7 +741,7 @@ export function ControlDock({
                       step={0.05}
                       value={blossomDensity}
                       onChange={(e) => onBlossomDensityChange(Number(e.target.value))}
-                      className="studio-slider w-20"
+                      className="studio-slider w-16"
                     />
                     <span className="font-mono tabular-nums text-[11px] text-slate-200 w-8 text-right">
                       {Math.round(blossomDensity * 100)}%
@@ -999,7 +1024,7 @@ export function ControlDock({
               {/* Quiet Look-Dev Pipeline Description */}
               <div className="w-full text-[11px] text-slate-500">
                 <span>
-                  Pass 4.7 Space Colonization Forest (8 GPU Calls) · 64m Chunked Grass Forest &amp; Wildflower Drifts · Volumetric Canopy God Rays · 2F Hero Inn &amp; 16m Horn Rig
+                  Pass 5.2 Final Realism · 5-Species EZ-Tree 64m Chunks · Golden West Wheat · East Gatehouse &amp; Sunset Valley · Floor 1 Room 101 · Clean Blender .glb Lock
                 </span>
                 {isSoftwareGl && (
                   <span> · Software WebGL active (direct pipeline paced for stability)</span>
@@ -1086,7 +1111,7 @@ export function ControlDock({
                         0 errors across {auditReport.checkedCount} spatial checks
                       </span>
                       <span className="text-slate-500 font-mono tabular-nums">
-                        ({auditReport.durationMs}ms · &lt;350 calls, 8-call SC forest, &le;1024px VRAM cap, 64m chunks)
+                        ({auditReport.durationMs}ms · &lt;450 calls, 5-species EZ-Tree 64m chunks, &le;1024px VRAM cap)
                       </span>
                     </div>
                   ) : (
@@ -1132,7 +1157,7 @@ export function ControlDock({
                         </span>
                       </span>
                       <span>
-                        Instances: {auditReport.beforeAfter.treeCount} SC trees ({auditReport.beforeAfter.treeDrawCalls} calls) ·{' '}
+                        Instances: {auditReport.beforeAfter.treeCount} EZ-Trees ({auditReport.beforeAfter.treeDrawCalls} chunks) ·{' '}
                         {auditReport.beforeAfter.meadowGrassTufts.toLocaleString()} carpet +{' '}
                         {auditReport.beforeAfter.tallGrassTufts.toLocaleString()} tall grass ·{' '}
                         {auditReport.beforeAfter.wildflowerClusters.toLocaleString()} blossoms ·{' '}

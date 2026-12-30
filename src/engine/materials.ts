@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import type { LocalPbrSlotId } from '../types/world';
+import {
+  ALPINE_SNOWLINE_Y,
+  DEFAULT_RIVER_FLOW_SPEED,
+  RIVER_BOULDER_WAKES,
+} from '../world/pass5AlpineRiver';
 import { createPRNG, fbm2D } from './prng';
 
 /**
@@ -63,6 +68,7 @@ export interface WorldMaterialBank {
   grassTuft: THREE.MeshStandardMaterial;
   flowingGrass: THREE.MeshStandardMaterial;
   tallWildGrass: THREE.MeshStandardMaterial;
+  goldenWheat: THREE.MeshStandardMaterial;
   wildflowerBlossom: THREE.MeshStandardMaterial;
   canopyGodRay: THREE.ShaderMaterial;
   kashfulStalk: THREE.MeshStandardMaterial;
@@ -78,9 +84,15 @@ export interface WorldMaterialBank {
   getPbrSlotMaterials: (slotId: LocalPbrSlotId) => THREE.MeshStandardMaterial[];
   getPolyHavenTargetMaterials: (assetId: string) => THREE.MeshStandardMaterial[];
   updateWetness: (wetness: number) => void;
-  updateRiverFlow: (elapsedSec: number) => void;
+  updateRiverFlow: (dt: number, elapsedSec: number, flowSpeed: number) => void;
   updateWind: (elapsedSec: number, windStrength: number) => void;
-  updateSunLighting: (sunDir: THREE.Vector3, sunIntensityNorm: number) => void;
+  updateSunLighting: (
+    sunDir: THREE.Vector3,
+    sunIntensityNorm: number,
+    sunColor?: THREE.Color,
+    riverSkyColor?: THREE.Color,
+    snowAlpenglow?: THREE.Color,
+  ) => void;
   updateCameraPos: (cameraPos: THREE.Vector3) => void;
   setGodRaysEnabled: (enabled: boolean) => void;
   dispose: () => void;
@@ -901,6 +913,7 @@ function buildRiverMaps(size: number, maxAniso: number) {
   const rImg = rCtx.createImageData(size, size);
   const height = new Float32Array(size * size);
 
+  const height2 = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
@@ -910,24 +923,26 @@ function buildRiverMaps(size: number, maxAniso: number) {
 
       const flow = fbm2D(u * 4.5, v * 16.0, 4, 8821);
       const chop = fbm2D(u * 14.0, v * 28.0, 3, 4493);
+      const crossChop = fbm2D(u * 18.0 + 3.7, v * 22.0 - 5.2, 3, 7109);
       const foam = Math.max(0, Math.min(1, (flow * 0.65 + chop * 0.35 - 0.56) * 4.2));
 
-      // Deep foaming blue-grey rapids
-      const r = Math.round(54 * (1 - foam) + 216 * foam);
-      const g = Math.round(82 * (1 - foam) + 228 * foam);
-      const b = Math.round(98 * (1 - foam) + 235 * foam);
+      // Glacial blue-teal canyon rapids base albedo
+      const r = Math.round(32 * (1 - foam) + 226 * foam);
+      const g = Math.round(98 * (1 - foam) + 238 * foam);
+      const b = Math.round(118 * (1 - foam) + 244 * foam);
 
       cImg.data[p] = r;
       cImg.data[p + 1] = g;
       cImg.data[p + 2] = b;
       cImg.data[p + 3] = 255;
 
-      // Open water glossy (0.09), whitewater foam rougher (0.58)
-      const rv = Math.round((0.09 * (1 - foam) + 0.58 * foam) * 255);
+      // Crisp glossy troughs (0.07), frothy whitewater rougher (0.58)
+      const rv = Math.round((0.07 * (1 - foam) + 0.58 * foam) * 255);
       rImg.data[p] = rImg.data[p + 1] = rImg.data[p + 2] = rv;
       rImg.data[p + 3] = 255;
 
-      height[idx] = flow * 0.6 + chop * 0.4;
+      height[idx] = flow * 0.58 + chop * 0.42;
+      height2[idx] = crossChop * 0.65 + fbm2D(u * 26.0 - 1.9, v * 12.0 + 4.4, 2, 2963) * 0.35;
     }
   }
 
@@ -935,9 +950,10 @@ function buildRiverMaps(size: number, maxAniso: number) {
   rCtx.putImageData(rImg, 0, 0);
 
   return {
-    map: finalizeColorTexture(colorCanvas, 16, 4, maxAniso),
-    roughnessMap: finalizeDataTexture(roughCanvas, 16, 4, maxAniso),
-    normalMap: buildNormalTextureFromHeight(height, null, size, 3.2, 0, maxAniso),
+    map: finalizeColorTexture(colorCanvas, 22, 5, maxAniso),
+    roughnessMap: finalizeDataTexture(roughCanvas, 22, 5, maxAniso),
+    normalMap: buildNormalTextureFromHeight(height, null, size, 3.8, 0, maxAniso),
+    normalMap2: buildNormalTextureFromHeight(height2, null, size, 3.4, 0, maxAniso),
   };
 }
 
@@ -1552,28 +1568,28 @@ export function createWorldMaterialBank(
   });
 
   const approachRoad = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#c89c6a'),
+    color: new THREE.Color('#c2ae98'),
     map: approachSurf.map,
     roughnessMap: approachSurf.roughnessMap,
     normalMap: approachSurf.normalMap,
-    normalScale: new THREE.Vector2(1.05, 1.05),
+    normalScale: new THREE.Vector2(1.45, 1.45),
     roughness: 1.0,
-    metalness: 0.02,
-    envMapIntensity: 0.14,
+    metalness: 0.01,
+    envMapIntensity: 0.36,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
 
   const exitRoad = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#cca474'),
+    color: new THREE.Color('#c8b69e'),
     map: exitSurf.map,
     roughnessMap: exitSurf.roughnessMap,
     normalMap: exitSurf.normalMap,
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(1.38, 1.38),
     roughness: 1.0,
-    metalness: 0.02,
-    envMapIntensity: 0.14,
+    metalness: 0.01,
+    envMapIntensity: 0.36,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -1652,16 +1668,26 @@ export function createWorldMaterialBank(
     metalness: 0.02,
   });
 
-  // Unified Wind, River, Sun, Camera & World-Space Macro Weathering uniforms (PBR-backed -> 100% Blender .glb export safe!)
+  const boulderWakeUniforms = RIVER_BOULDER_WAKES.map(
+    (b) => new THREE.Vector3(b.x, b.z, b.radius),
+  );
+
+  // Unified Wind, River, Sun, Snow, Camera & World-Space Macro Weathering uniforms (PBR-backed -> 100% Blender .glb export safe!)
   const sharedEnvUniforms = {
     uTime: { value: 0 },
+    uRiverPhase: { value: 0 },
+    uRiverFlowSpeed: { value: DEFAULT_RIVER_FLOW_SPEED },
     uWindStrength: { value: 0.58 },
     uWindDir: { value: new THREE.Vector2(0.86, 0.51).normalize() },
     uWetness: { value: initialWetness },
     uSunDir: { value: new THREE.Vector3(-0.28, 0.56, -0.78).normalize() },
+    uSunColor: { value: new THREE.Color(0xffe8be) },
     uSunIntensity: { value: 1.0 },
+    uRiverSkyColor: { value: new THREE.Color(0x88c2eb) },
+    uSnowAlpenglow: { value: new THREE.Color(0xfff5e4) },
     uCamPos: { value: new THREE.Vector3(-96, 2.2, 1.4) },
     uGodRayOpacity: { value: 1.0 },
+    uBoulderWakes: { value: boulderWakeUniforms },
   };
 
   /**
@@ -1674,16 +1700,29 @@ export function createWorldMaterialBank(
     mat: THREE.MeshStandardMaterial,
     mode: 'cobble' | 'dirt_road' | 'wall_stone' | 'facade' | 'roof' | 'timber',
     strength = 1.0,
+    useRoadProfileAttr = false,
   ) => {
-    mat.customProgramCacheKey = () => `macro_weather_${mode}_${strength.toFixed(2)}`;
+    const isRoadMode = mode === 'cobble' || mode === 'dirt_road';
+    mat.customProgramCacheKey = () =>
+      `macro_weather_${mode}_${strength.toFixed(2)}_${useRoadProfileAttr ? 'rp' : 'std'}_v2`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWetness = sharedEnvUniforms.uWetness;
+      if (isRoadMode) {
+        shader.uniforms.uTime = sharedEnvUniforms.uTime;
+        shader.uniforms.uWindStrength = sharedEnvUniforms.uWindStrength;
+        shader.uniforms.uSunDir = sharedEnvUniforms.uSunDir;
+        shader.uniforms.uSunColor = sharedEnvUniforms.uSunColor;
+        shader.uniforms.uSunIntensity = sharedEnvUniforms.uSunIntensity;
+        shader.uniforms.uRiverSkyColor = sharedEnvUniforms.uRiverSkyColor;
+        shader.uniforms.uSnowAlpenglow = sharedEnvUniforms.uSnowAlpenglow;
+      }
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
           varying vec3 vMacroWorldPos;
-          varying vec3 vMacroWorldNorm;`,
+          varying vec3 vMacroWorldNorm;
+          ${useRoadProfileAttr ? 'attribute vec4 aRoadProfile;\nvarying vec4 vRoadProfile;' : isRoadMode ? 'varying vec4 vRoadProfile;' : ''}`,
         )
         .replace(
           '#include <begin_vertex>',
@@ -1696,11 +1735,26 @@ export function createWorldMaterialBank(
           #endif
           vec4 macroWeatherWorldPos = modelMatrix * macroWeatherLocal;
           vMacroWorldPos = macroWeatherWorldPos.xyz;
-          vMacroWorldNorm = normalize(mat3(modelMatrix) * macroWeatherNormLocal);`,
+          vMacroWorldNorm = normalize(mat3(modelMatrix) * macroWeatherNormLocal);
+          ${useRoadProfileAttr ? 'vRoadProfile = aRoadProfile;' : isRoadMode ? 'vRoadProfile = vec4(0.5, 0.18, 0.34, 0.0);' : ''}`,
         );
 
       const noiseHelpers = `
         uniform float uWetness;
+        ${
+          isRoadMode
+            ? `
+        uniform float uTime;
+        uniform float uWindStrength;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunIntensity;
+        uniform vec3 uRiverSkyColor;
+        uniform vec3 uSnowAlpenglow;
+        varying vec4 vRoadProfile;
+        `
+            : ''
+        }
         varying vec3 vMacroWorldPos;
         varying vec3 vMacroWorldNorm;
 
@@ -1724,61 +1778,251 @@ export function createWorldMaterialBank(
           v += 0.15 * mwNoise2(p * 4.41 + vec2(-11.7, 23.4));
           return v;
         }
+        float mwMudClodHeight(vec2 wp) {
+          // Non-rhythmic chunky churned mud clods + deep chewed wheel-squished ridges (0..1)
+          vec2 w = vec2(
+            mwNoise2(wp * 0.34 + vec2(4.7, -8.3)),
+            mwNoise2(wp * 0.34 + vec2(-6.9, 5.1))
+          );
+          vec2 q = wp + (w - 0.5) * 2.2;
+          // Sharp chewed-up mud ridges + irregular chunky tire clods
+          float churnA = 1.0 - abs(mwNoise2(vec2(q.x * 0.68, q.y * 1.95) + vec2(2.3, -4.1)) * 2.0 - 1.0);
+          float churnB = 1.0 - abs(mwNoise2(vec2(q.x * 1.55, q.y * 0.85) + vec2(-7.8, 3.4)) * 2.0 - 1.0);
+          float clodsMid = mwFbm2(q * 2.15 + vec2(11.2, -6.5));
+          float lumpsSharp = 1.0 - abs(mwNoise2(wp * 4.4 + vec2(9.1, -3.7)) * 2.0 - 1.0);
+          float gritFine = mwNoise2(wp * 7.8 + vec2(-3.4, 8.9));
+          float chunk = pow(clamp(churnA * 0.42 + churnB * 0.28 + clodsMid * 0.44 + lumpsSharp * 0.24, 0.0, 1.0), 1.55);
+          return clamp(chunk * 0.82 + gritFine * 0.18, 0.0, 1.0);
+        }
       `;
 
       let colorSnippet = '';
       let roughSnippet = '';
+      let normalSnippet = '';
+      let emissiveSnippet = '';
 
       if (mode === 'cobble') {
         colorSnippet = `
-          float mDirty = mwFbm2(vMacroWorldPos.xz * 0.075);
-          float mMicro = mwNoise2(vMacroWorldPos.xz * 0.32 + vec2(4.2, -7.8));
-          float mPuddle = smoothstep(0.46, 0.78, mwFbm2(vMacroWorldPos.xz * 0.055 + vec2(-13.4, 8.9))) * uWetness;
-          // Subtle mossy curb/gutter dampness & lived-in dirt wheel wear
-          float curbEdge = smoothstep(3.1, 5.4, abs(vMacroWorldPos.z)) * (1.0 - smoothstep(5.4, 7.2, abs(vMacroWorldPos.z)));
-          float mossAmt = smoothstep(0.48, 0.80, mMicro) * (0.28 + curbEdge * 0.55) * ${strength.toFixed(2)};
-          vec3 grimeCol = diffuseColor.rgb * (0.76 + mDirty * 0.28);
-          grimeCol = mix(grimeCol, vec3(0.19, 0.23, 0.15), clamp(mossAmt * 0.42, 0.0, 0.34));
-          // Damp puddle albedo darkening
-          grimeCol *= (1.0 - mPuddle * 0.26 * ${strength.toFixed(2)});
-          diffuseColor.rgb = mix(diffuseColor.rgb, grimeCol, 0.82 * ${strength.toFixed(2)});
+          float rwMud = 0.0;
+          float rwWater = 0.0;
+          float rwShore = 0.0;
+          vec2 rwWarp = vec2(
+            mwFbm2(vMacroWorldPos.xz * 0.06 + vec2(3.1, -5.7)),
+            mwFbm2(vMacroWorldPos.xz * 0.06 + vec2(-8.4, 4.9))
+          );
+          vec2 rwPos = vMacroWorldPos.xz + (rwWarp - 0.5) * 9.5;
+          float mDirty = mwFbm2(rwPos * 0.085);
+          float mMicro = mwNoise2(rwPos * 0.38 + vec2(4.2, -7.8));
+          float mBasin = mwFbm2(rwPos * 0.072 + vec2(-13.4, 8.9));
+
+          float uRoad = vRoadProfile.x;
+          float rutW = vRoadProfile.y;
+          float mudPocket = vRoadProfile.z;
+          float archId = vRoadProfile.w; // 0=MainAve, 1=NSLane, 2=DiagonalAlley, 3=GatePlaza
+
+          // Distinct per-street cobblestone patina & wear so every avenue & alley feels unique
+          float isNS = smoothstep(0.5, 1.0, archId) * (1.0 - smoothstep(1.0, 1.5, archId));
+          float isAlley = smoothstep(1.5, 2.0, archId) * (1.0 - smoothstep(2.0, 2.5, archId));
+          float isPlaza = smoothstep(2.5, 3.0, archId);
+          vec3 stoneTone = vec3(1.0, 0.98, 0.94); // Main Ave: worn warm granite
+          stoneTone = mix(stoneTone, vec3(0.84, 0.90, 0.96), isNS); // N/S: cool shaded slate
+          stoneTone = mix(stoneTone, vec3(0.92, 0.84, 0.72), isAlley); // Diagonal alleys: earthy older stone
+          stoneTone = mix(stoneTone, vec3(0.88, 0.82, 0.74), isPlaza); // Gate plaza: mud-tracked cobbles
+
+          // Rich tracked clay/silt mud in wagon ruts, gutters, alleys & gate approaches
+          float mudField = mBasin * 0.56 + mDirty * 0.28 + mudPocket * 0.52 + rutW * 0.30;
+          rwMud = smoothstep(0.58, 0.96, mudField) * clamp(0.68 + isAlley * 0.28 + isPlaza * 0.24, 0.0, 1.0) * ${strength.toFixed(2)};
+          float gutterEdge = smoothstep(0.66, 0.98, abs(uRoad - 0.5) * 2.0);
+          float mossAmt = smoothstep(0.50, 0.82, mMicro) * (0.18 + gutterEdge * 0.58 + isNS * 0.24 + isAlley * 0.22) * ${strength.toFixed(2)};
+
+          // Standing rainwater puddles pooling in low cobble hollows, wheel ruts & gutters
+          float waterSignal = mBasin * 0.58 + mudPocket * 0.44 + rutW * 0.32 + gutterEdge * 0.14 - (mMicro - 0.5) * 0.12;
+          float wetThresh = mix(1.04, 0.54, clamp(uWetness, 0.0, 1.0));
+          rwWater = smoothstep(wetThresh, wetThresh + 0.12, waterSignal) * smoothstep(0.06, 0.24, uWetness) * ${strength.toFixed(2)};
+          rwShore = clamp(smoothstep(wetThresh - 0.16, wetThresh + 0.04, waterSignal) - rwWater * 0.85, 0.0, 1.0) * smoothstep(0.06, 0.24, uWetness);
+
+          vec3 grimeCol = diffuseColor.rgb * stoneTone * (0.76 + mDirty * 0.30);
+          // Blend thick muddy earth over worn cobble cracks & wheel tracks
+          vec3 wetMudCol = mix(vec3(0.145, 0.102, 0.062), vec3(0.056, 0.036, 0.022), clamp(uWetness * 0.8 + rwShore * 0.6, 0.0, 1.0));
+          wetMudCol *= (0.82 + mMicro * 0.34);
+          grimeCol = mix(grimeCol, wetMudCol, clamp(rwMud * 0.82, 0.0, 0.82));
+          grimeCol = mix(grimeCol, vec3(0.16, 0.21, 0.12), clamp(mossAmt * 0.40 * (1.0 - rwWater), 0.0, 0.32));
+          // Darken damp shoreline rim & submerged puddle bed so Fresnel sky reflections pop cleanly
+          grimeCol *= (1.0 - rwShore * 0.34);
+          grimeCol = mix(grimeCol, grimeCol * 0.34 + vec3(0.014, 0.018, 0.022), rwWater);
+          diffuseColor.rgb = mix(diffuseColor.rgb, grimeCol, 0.90 * ${strength.toFixed(2)});
         `;
         roughSnippet = `
-          float rMacro = mwFbm2(vMacroWorldPos.xz * 0.065 + vec2(-9.2, 5.1));
-          float rPuddle = smoothstep(0.48, 0.78, rMacro) * uWetness;
-          roughnessFactor = mix(roughnessFactor, 0.16, clamp(rPuddle * 0.78, 0.0, 0.78));
-          roughnessFactor = clamp(roughnessFactor + (rMacro - 0.5) * 0.14, 0.14, 0.96);
+          float rMacro = mwFbm2(vMacroWorldPos.xz * 0.08 + vec2(-9.2, 5.1));
+          float dampCobbleBase = mix(clamp(roughnessFactor + (rMacro - 0.5) * 0.14, 0.42, 0.94), 0.45 + (rMacro - 0.5) * 0.10, clamp(uWetness, 0.0, 1.0));
+          float muddyRough = mix(dampCobbleBase, mix(0.68, 0.36, uWetness), rwMud * 0.72);
+          float shoreRough = mix(muddyRough, 0.24, rwShore * 0.85);
+          roughnessFactor = clamp(mix(shoreRough, 0.12, rwWater), 0.12, 0.96);
+        `;
+        normalSnippet = `
+          // Thick mud softens cobble joints; standing water flattens normal to mirror-flat with subtle wind ripples
+          vec3 rwRip = vec3(
+            sin(vMacroWorldPos.x * 7.8 + uTime * 2.3) * 0.014,
+            0.0,
+            cos(vMacroWorldPos.z * 7.2 - uTime * 1.9) * 0.014
+          ) * (0.28 + uWindStrength * 0.85);
+          normal = normalize(mix(normal, nonPerturbedNormal, rwMud * 0.42));
+          normal = normalize(mix(normal, normalize(nonPerturbedNormal + rwRip), rwWater * 0.95));
+        `;
+        emissiveSnippet = `
+          if (rwWater > 0.01 || rwShore > 0.02) {
+            vec3 rwViewDir = normalize(cameraPosition - vMacroWorldPos);
+            vec3 rwFlatN = normalize(vec3(
+              sin(vMacroWorldPos.x * 7.4 + uTime * 2.2) * 0.016 * (0.3 + uWindStrength),
+              1.0,
+              cos(vMacroWorldPos.z * 6.9 - uTime * 1.8) * 0.016 * (0.3 + uWindStrength)
+            ));
+            float rwNdotV = max(dot(rwFlatN, rwViewDir), 0.0);
+            float rwFresnel = 0.09 + 0.91 * pow(1.0 - rwNdotV, 3.4);
+            float rwCloud = mwFbm2(vMacroWorldPos.xz * 0.085 + rwViewDir.xz * 2.2);
+            vec3 rwSkyRefl = mix(uRiverSkyColor * 0.56, mix(uRiverSkyColor, uSnowAlpenglow, 0.42), clamp(rwFresnel * 1.15, 0.0, 1.0));
+            rwSkyRefl *= (0.76 + rwCloud * 0.44);
+            vec3 rwHalfV = normalize(normalize(uSunDir) + rwViewDir);
+            float rwSpec = pow(max(dot(rwFlatN, rwHalfV), 0.0), 84.0) * 0.48 * clamp(uSunIntensity, 0.12, 1.15);
+            vec3 rwPuddleGlow = (rwSkyRefl * (0.32 + 0.68 * rwFresnel) + uSunColor * rwSpec) * (0.24 + 0.76 * clamp(uSunIntensity, 0.22, 1.1));
+            totalEmissiveRadiance += rwPuddleGlow * rwWater * 0.74 + rwSkyRefl * rwShore * rwFresnel * 0.14;
+          }
         `;
       } else if (mode === 'dirt_road') {
-        // Warm earthy worn dirt & pebbles with damp soil ruts (NEVER a cool-grey sky mirror!)
+        // Real-life non-rhythmic churned muddy country road:
+        // - vRoadProfile = (uAcross, mudHeightNorm [0..1], sparseWaterTable [0..1], archetypeId)
+        // - Razor-sharp puddles form ONLY where lumpy mud height dips below the sparse local water table!
         colorSnippet = `
-          float mDirty = mwFbm2(vMacroWorldPos.xz * 0.085);
-          float mPebble = mwNoise2(vMacroWorldPos.xz * 0.45 + vec2(3.1, -6.4));
-          float mDampRut = smoothstep(0.54, 0.84, mwFbm2(vMacroWorldPos.xz * 0.06 + vec2(-11.2, 7.4))) * uWetness;
-          vec3 warmEarth = mix(diffuseColor.rgb, vec3(0.24, 0.145, 0.075), 0.28);
-          warmEarth *= (0.82 + mDirty * 0.30 + (mPebble - 0.5) * 0.12);
-          warmEarth *= (1.0 - mDampRut * 0.22);
-          diffuseColor.rgb = mix(diffuseColor.rgb, warmEarth, 0.88 * ${strength.toFixed(2)});
+          float rwMud = 1.0;
+          float rwWater = 0.0;
+          float rwShore = 0.0;
+          float rwWaterDepth = 0.0;
+
+          float uRoad = vRoadProfile.x;
+          float vMudH = vRoadProfile.y;
+          float vWaterTbl = vRoadProfile.z;
+          float archId = vRoadProfile.w; // 0=West Forest Mud, 1=East Field Track, 2=South Rocky Trail
+
+          float isEast = smoothstep(0.5, 1.0, archId) * (1.0 - smoothstep(1.0, 1.5, archId));
+          float isSouth = smoothstep(1.5, 2.0, archId);
+          float edgeAbs = abs(uRoad - 0.5) * 2.0;
+
+          // Non-repeating macro soil & clod micro-relief (0..1)
+          float macroEarth = mwFbm2(vMacroWorldPos.xz * 0.056 + vec2(5.7, -9.1));
+          float clodH = mwMudClodHeight(vMacroWorldPos.xz);
+          float microGrit = mwNoise2(vMacroWorldPos.xz * 4.2 + vec2(-2.9, 6.3));
+
+          // Combine 3D sculpted vertex soil elevation with crisp per-pixel mud clods & hollows!
+          float mudH = clamp(vMudH * 0.72 + clodH * 0.38 - 0.06, 0.0, 1.0);
+
+          // Sparse local water table modulated by global Wetness slider (dry stretches stay 0.0 -> ZERO water!)
+          float waterJitter = (mwFbm2(vMacroWorldPos.xz * 0.14 + vec2(-13.4, 7.2)) - 0.5) * 0.09;
+          float localWaterLvl = clamp((vWaterTbl + waterJitter) * mix(0.28, 1.18, clamp(uWetness, 0.0, 1.0)), 0.0, 0.86);
+          // Zero out water cleanly on dry stretches & outer ragged grass edges
+          float pocketActive = smoothstep(0.05, 0.17, vWaterTbl) * (1.0 - smoothstep(0.76, 0.95, edgeAbs));
+          rwWaterDepth = (localWaterLvl - mudH) * pocketActive;
+
+          // RAZOR-SHARP real-life shoreline where flat sky-mirror water wraps around chunky mud islands!
+          rwWater = smoothstep(0.0, 0.022, rwWaterDepth) * smoothstep(0.06, 0.20, uWetness) * ${strength.toFixed(2)};
+          // Dark glossy wet-mud meniscus hugging right around the puddle edge
+          rwShore = smoothstep(0.15, 0.0, max(0.0, -rwWaterDepth)) * pocketActive * (1.0 - rwWater * 0.94) * smoothstep(0.06, 0.20, uWetness);
+
+          // Rich dark churned chocolate-brown mud palette (deep dark crevices -> wet umber -> gritty dry earth clod tops)
+          vec3 mudCrevice = vec3(0.012, 0.007, 0.004);
+          vec3 mudWetMid  = mix(vec3(0.066, 0.038, 0.018), vec3(0.088, 0.054, 0.026), isEast * 0.55 + macroEarth * 0.45);
+          vec3 mudDryTop  = mix(vec3(0.142, 0.094, 0.050), vec3(0.185, 0.130, 0.074), isEast * 0.55 + macroEarth * 0.45);
+          // South trail leans rockier slate-earth
+          mudWetMid = mix(mudWetMid, vec3(0.065, 0.056, 0.044), isSouth * 0.65);
+          mudDryTop = mix(mudDryTop, vec3(0.135, 0.120, 0.096), isSouth * 0.65);
+
+          vec3 mudCol = mix(mudCrevice, mudWetMid, smoothstep(0.14, 0.52, mudH));
+          mudCol = mix(mudCol, mudDryTop, smoothstep(0.54, 0.88, mudH) * (1.0 - uWetness * 0.24));
+          // Deep crevice AO so churned wheel gouges & clod troughs look genuinely recessed and 3D!
+          float clodAO = 0.38 + 0.62 * smoothstep(0.10, 0.78, mudH * 0.60 + clodH * 0.40);
+          float texLum = dot(diffuseColor.rgb, vec3(0.30, 0.55, 0.15));
+          mudCol *= clodAO * (0.76 + clamp(texLum * 1.40, 0.0, 0.56)) * (0.84 + microGrit * 0.32);
+
+          // Ragged, irregular grassy-weedy road shoulder blending seamlessly into deep highland emerald turf
+          float raggedEdge = edgeAbs + (macroEarth - 0.5) * 0.30 + (clodH - 0.5) * 0.18;
+          float vergeGrass = smoothstep(0.68, 0.98, raggedEdge) * (1.0 - rwWater);
+          vec3 wildVergeCol = mix(vec3(0.036, 0.098, 0.018), vec3(0.078, 0.132, 0.028), microGrit * 0.6 + macroEarth * 0.4);
+          mudCol = mix(mudCol, wildVergeCol, clamp(vergeGrass * 0.92, 0.0, 0.92));
+
+          // Darken slick wet mud shoreline right around puddles & deepen submerged muddy water bed
+          mudCol *= (1.0 - rwShore * 0.54);
+          vec3 submergedMud = mudCol * 0.22 + vec3(0.016, 0.014, 0.011);
+          mudCol = mix(mudCol, submergedMud, rwWater);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mudCol, 0.97 * ${strength.toFixed(2)});
         `;
         roughSnippet = `
-          float rDirt = mwFbm2(vMacroWorldPos.xz * 0.07 + vec2(-7.2, 4.1));
-          float rDamp = smoothstep(0.58, 0.86, rDirt) * uWetness;
-          roughnessFactor = mix(max(roughnessFactor, 0.80), 0.48, clamp(rDamp * 0.62, 0.0, 0.62));
-          roughnessFactor = clamp(roughnessFactor, 0.48, 0.98);
+          float dryClodRough = clamp(0.95 - smoothstep(0.45, 0.85, clodH) * 0.08 + (microGrit - 0.5) * 0.08, 0.82, 0.99);
+          float dampMudRough = mix(dryClodRough, 0.48, clamp(uWetness * 0.45 * (1.0 - smoothstep(0.38, 0.68, mudH)), 0.0, 0.55));
+          float slickShoreRough = mix(dampMudRough, 0.17, rwShore * 0.92);
+          roughnessFactor = clamp(mix(slickShoreRough, 0.05, rwWater), 0.05, 0.99);
+        `;
+        normalSnippet = `
+          // Strong chunky analytical world-space gradient normals for churned mud clods & wheel gouges,
+          // snapping abruptly to razor-flat liquid mirror normal inside standing water puddles!
+          float epsMud = 0.065;
+          float hX = mwMudClodHeight(vMacroWorldPos.xz + vec2(epsMud, 0.0));
+          float hZ = mwMudClodHeight(vMacroWorldPos.xz + vec2(0.0, epsMud));
+          vec3 mudGradWorld = vec3((clodH - hX) * 8.6, 0.0, (clodH - hZ) * 8.6);
+          vec3 mudGradView = mat3(viewMatrix) * mudGradWorld;
+          vec3 bumpyMudN = normalize(normal + mudGradView * (1.0 - rwWater));
+          vec3 rwRip = vec3(
+            sin(vMacroWorldPos.x * 7.2 + uTime * 1.9) * 0.006,
+            0.0,
+            cos(vMacroWorldPos.z * 6.8 - uTime * 1.6) * 0.006
+          ) * (0.22 + uWindStrength * 0.68);
+          normal = normalize(mix(bumpyMudN, normalize(nonPerturbedNormal + rwRip), rwWater * 0.99));
+        `;
+        emissiveSnippet = `
+          if (rwWater > 0.01 || rwShore > 0.02) {
+            vec3 rwViewDir = normalize(cameraPosition - vMacroWorldPos);
+            vec3 rwFlatN = normalize(vec3(
+              sin(vMacroWorldPos.x * 6.8 + uTime * 1.8) * 0.006 * (0.22 + uWindStrength),
+              1.0,
+              cos(vMacroWorldPos.z * 6.4 - uTime * 1.5) * 0.006 * (0.22 + uWindStrength)
+            ));
+            float rwNdotV = max(dot(rwFlatN, rwViewDir), 0.0);
+            float rwFresnel = 0.22 + 0.78 * pow(1.0 - rwNdotV, 2.4);
+            // Crisp sky-cloud mirror matching real rural puddles (pale sky-silver/overcast-white against dark mud!)
+            float rwCloud = mwFbm2(vMacroWorldPos.xz * 0.055 + rwViewDir.xz * 2.4);
+            vec3 skyZenith = mix(uRiverSkyColor * 0.85, vec3(0.66, 0.73, 0.80), 0.34);
+            vec3 skyHorizon = mix(uRiverSkyColor * 1.05, uSnowAlpenglow * 1.02, 0.58);
+            vec3 rwSkyMirror = mix(skyZenith, skyHorizon, clamp(rwFresnel * 1.15, 0.0, 1.0));
+            rwSkyMirror *= (0.86 + rwCloud * 0.32);
+            // Thin 1-2cm muddy puddle rim shifts rapidly into crisp mirror water inside the pool
+            float depthClarity = smoothstep(0.0, 0.045, rwWaterDepth);
+            vec3 muddyEdgeWater = mix(vec3(0.075, 0.062, 0.050), rwSkyMirror, 0.54 + 0.46 * depthClarity);
+            vec3 rwHalfV = normalize(normalize(uSunDir) + rwViewDir);
+            float rwSpec = pow(max(dot(rwFlatN, rwHalfV), 0.0), 110.0) * 0.48 * clamp(uSunIntensity, 0.10, 1.15);
+            // Keep overcast daylight puddles brightly sky-reflective while dimming smoothly at Midnight Night
+            float daySkyBright = mix(0.18, 1.02, smoothstep(0.12, 0.48, uSunIntensity));
+            vec3 rwPuddleRefl = (muddyEdgeWater * (0.55 + 0.45 * rwFresnel) + uSunColor * rwSpec) * daySkyBright;
+            totalEmissiveRadiance += rwPuddleRefl * rwWater * 0.94 + rwSkyMirror * rwShore * rwFresnel * 0.15 * daySkyBright;
+          }
         `;
       } else if (mode === 'wall_stone') {
         colorSnippet = `
           vec2 wallUV = vec2(vMacroWorldPos.x + vMacroWorldPos.z, vMacroWorldPos.y);
           float mBlotch = mwFbm2(wallUV * 0.11);
           float mStreaks = mwNoise2(vec2((vMacroWorldPos.x - vMacroWorldPos.z) * 0.55, vMacroWorldPos.y * 0.14));
-          // Rising damp & base moss near ground contact (y = 0..2.4m)
+          // Bottom-0.6m street-facing foundation grime & splashback + rising damp/moss (y = 0..2.4m)
+          float streetGrime06 = (1.0 - smoothstep(0.0, 0.62, vMacroWorldPos.y)) * (0.28 + uWetness * 0.14);
           float baseDamp = 1.0 - smoothstep(-0.2, 2.35, vMacroWorldPos.y);
           float baseMoss = baseDamp * smoothstep(0.32, 0.75, mwFbm2(vMacroWorldPos.xz * 0.28 + vec2(0.0, vMacroWorldPos.y * 0.4)));
+          // Vertical dark rust & rainwater runoff streaks underneath the 45-deg inward iron spikes (y = 21.5m..29.6m)
+          float spikeZone = smoothstep(21.2, 25.4, vMacroWorldPos.y) * (1.0 - smoothstep(29.3, 30.2, vMacroWorldPos.y));
+          float rustStreakN = mwNoise2(vec2((vMacroWorldPos.x - vMacroWorldPos.z) * 1.15, vMacroWorldPos.y * 0.095));
+          float rustStreakFine = mwNoise2(vec2((vMacroWorldPos.x + vMacroWorldPos.z) * 2.35, vMacroWorldPos.y * 0.16));
+          float spikeRust = smoothstep(0.44, 0.84, rustStreakN * 0.65 + rustStreakFine * 0.35) * spikeZone;
           // Upper weather lichen / rainwater stains
           float stain = smoothstep(0.42, 0.82, mBlotch * 0.65 + mStreaks * 0.35);
           vec3 weathered = diffuseColor.rgb * (0.82 + mBlotch * 0.28);
-          weathered *= (1.0 - baseDamp * (0.24 + uWetness * 0.12));
+          weathered *= (1.0 - baseDamp * (0.20 + uWetness * 0.10) - streetGrime06);
           weathered = mix(weathered, vec3(0.20, 0.25, 0.16), clamp(baseMoss * 0.48, 0.0, 0.40));
+          weathered = mix(weathered, weathered * vec3(0.48, 0.36, 0.28), clamp(spikeRust * 0.56, 0.0, 0.50));
           weathered *= (1.0 - stain * 0.16);
           diffuseColor.rgb = mix(diffuseColor.rgb, weathered, 0.88 * ${strength.toFixed(2)});
         `;
@@ -1802,7 +2046,8 @@ export function createWorldMaterialBank(
           float sillBand = smoothstep(2.9, 4.4, vMacroWorldPos.y) * (1.0 - smoothstep(8.2, 10.6, vMacroWorldPos.y));
           float rainStreak = smoothstep(0.56, 0.86, sillStreakNoise) * sillBand * 0.22;
 
-          // Rising damp at 1F/2F plinth belt transition & subtle moss on shaded bases
+          // Subtle bottom-0.6m street splash grime + plinth belt transition & eave shade
+          float baseSplash06 = (1.0 - smoothstep(0.0, 0.62, vMacroWorldPos.y)) * (0.24 + uWetness * 0.12);
           float plinthTransition = (1.0 - smoothstep(2.6, 4.3, vMacroWorldPos.y)) * 0.16;
           float eaveShade = smoothstep(8.0, 11.4, vMacroWorldPos.y) * 0.10;
 
@@ -1810,7 +2055,7 @@ export function createWorldMaterialBank(
           tinted.r *= (1.0 + houseWarmth * 0.65);
           tinted.b *= (1.0 - houseWarmth * 0.65);
           tinted *= (0.86 + plasterGrime * 0.24);
-          tinted *= (1.0 - rainStreak - plinthTransition - eaveShade);
+          tinted *= (1.0 - rainStreak - plinthTransition - eaveShade - baseSplash06);
           diffuseColor.rgb = mix(diffuseColor.rgb, tinted, 0.86 * ${strength.toFixed(2)});
         `;
         roughSnippet = `
@@ -1856,21 +2101,41 @@ export function createWorldMaterialBank(
         .replace('#include <common>', `#include <common>\n${noiseHelpers}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\n${colorSnippet}`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${roughSnippet}`);
+
+      if (normalSnippet) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>\n${normalSnippet}`,
+        );
+      }
+      if (emissiveSnippet) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>\n${emissiveSnippet}`,
+        );
+      }
     };
   };
 
   // Apply balanced world-space macro weathering across macro stone, cobbles, roads & cliffs
   attachMacroWeatheringShader(fortressStone, 'wall_stone', 1.0);
   attachMacroWeatheringShader(fortressStoneDark, 'wall_stone', 0.9);
-  attachMacroWeatheringShader(courtyardCobble, 'cobble', 0.95);
-  attachMacroWeatheringShader(approachRoad, 'dirt_road', 0.92);
-  attachMacroWeatheringShader(exitRoad, 'dirt_road', 0.86);
+  attachMacroWeatheringShader(courtyardCobble, 'cobble', 0.95, false);
+  attachMacroWeatheringShader(approachRoad, 'dirt_road', 0.98, true);
+  attachMacroWeatheringShader(exitRoad, 'dirt_road', 0.95, true);
   attachMacroWeatheringShader(limestoneCliff, 'wall_stone', 0.92);
   attachMacroWeatheringShader(weatheredTimber, 'timber', 0.85);
 
-  // World-space macro highland meadow tinting on terrain (rich dark-emerald moss turf + sunlit chartreuse ridges, zero sky glare!)
-  terrain.customProgramCacheKey = () => 'highland_meadow_macro_tint_v2';
+  // Pass 5 World-Space Macro Highland Meadow + Realistic Alpine Snow-Capped Mountain Peaks Shader
+  // (Altitude >= ~115m + Slope-Angle Dark Slate Cliff Breakup + Glacial-Blue Crevice Shadows + Sunlit/Sunset Alpenglow)
+  terrain.userData.hasAlpineSnowShader = true;
+  terrain.customProgramCacheKey = () => 'highland_meadow_snow_v3';
   terrain.onBeforeCompile = (shader) => {
+    shader.uniforms.uSunDir = sharedEnvUniforms.uSunDir;
+    shader.uniforms.uSunColor = sharedEnvUniforms.uSunColor;
+    shader.uniforms.uSunIntensity = sharedEnvUniforms.uSunIntensity;
+    shader.uniforms.uSnowAlpenglow = sharedEnvUniforms.uSnowAlpenglow;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -1889,6 +2154,10 @@ export function createWorldMaterialBank(
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunIntensity;
+        uniform vec3 uSnowAlpenglow;
         varying vec3 vMacroTerrPos;
         varying vec3 vMacroTerrNorm;
         float mtHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1899,49 +2168,116 @@ export function createWorldMaterialBank(
             mix(mtHash(i + vec2(0.0, 1.0)), mtHash(i + vec2(1.0, 1.0)), u.x),
             u.y
           );
+        }
+        float mtFbm3(vec2 p) {
+          float v = 0.0; float a = 0.5;
+          mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 3; i++) {
+            v += a * mtNoise(p);
+            p = r * p * 2.04;
+            a *= 0.5;
+          }
+          return v;
         }`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float grassMask = smoothstep(0.68, 0.90, vMacroTerrNorm.y) * smoothstep(-8.0, 0.5, vMacroTerrPos.y);
+        vec3 terrN = normalize(vMacroTerrNorm);
+        // 1. Lush emerald highland meadows on gentle valley slopes below timberline
+        float grassMask = smoothstep(0.68, 0.90, terrN.y) * smoothstep(-8.0, 0.5, vMacroTerrPos.y) * (1.0 - smoothstep(82.0, 128.0, vMacroTerrPos.y));
         float macroSwirl = mtNoise(vMacroTerrPos.xz * 0.014) * 0.65 + mtNoise(vMacroTerrPos.xz * 0.042 + vec2(7.3, -4.1)) * 0.35;
         float ridgeGlow = smoothstep(3.0, 26.0, vMacroTerrPos.y) * smoothstep(0.42, 0.78, macroSwirl);
         float forestShade = smoothstep(-178.0, -235.0, vMacroTerrPos.x) * smoothstep(0.35, 0.75, mtNoise(vMacroTerrPos.xz * 0.055 + vec2(-3.2, 8.9)));
-        // Infuse deep dark-emerald moss turf so leafy_grass leaf-litter never renders washed-out grey-brown
         vec3 deepMoss = mix(vec3(0.032, 0.145, 0.022), vec3(0.095, 0.245, 0.030), clamp(macroSwirl * 0.7 + ridgeGlow * 0.5, 0.0, 1.0));
         vec3 enriched = mix(diffuseColor.rgb * vec3(0.95, 1.32, 0.72), deepMoss, 0.34);
         enriched *= mix(1.0, 0.68, forestShade * 0.52);
-        diffuseColor.rgb = mix(diffuseColor.rgb, enriched, grassMask * 0.88);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, enriched, grassMask * 0.88);
+
+        // 2. Pass 5 High-Alpine Snow-Capped Mountain Peaks (world Y >= ~115m + jagged ridged slate cliff breakup, zero horizontal banding)
+        vec2 alpineWarp = vec2(
+          mtFbm3(vMacroTerrPos.xz * 0.0085 + vec2(4.2, -9.1)),
+          mtFbm3(vMacroTerrPos.xz * 0.0085 + vec2(-11.7, 5.6))
+        );
+        vec2 warpedXZ = vMacroTerrPos.xz + (alpineWarp - 0.5) * 85.0;
+        float snowNoiseMacro = mtFbm3(warpedXZ * 0.0052 + vec2(11.3, -6.7));
+        float snowNoiseDetail = mtFbm3(warpedXZ * 0.022 + vec2(-4.8, 9.2));
+        // Steep diagonal & vertical rock ribs/couloirs running down mountain flanks (never flat horizontal bands)
+        float ridgeRawA = 1.0 - abs(mtNoise(warpedXZ * 0.014 + vec2(3.1, -7.4)) * 2.0 - 1.0);
+        float ridgeRawB = 1.0 - abs(mtNoise(warpedXZ * 0.032 + vec2(-8.2, 5.1)) * 2.0 - 1.0);
+        float jaggedRibs = pow(clamp(ridgeRawA * 0.62 + ridgeRawB * 0.38, 0.0, 1.0), 1.9);
+        float cragGrain = mtFbm3(warpedXZ * 0.048 + vec2(2.7, -3.5));
+        float snowFractal = clamp(snowNoiseMacro * 0.62 + snowNoiseDetail * 0.38, 0.0, 1.0);
+
+        // Expose jagged dark slate alpine rock above ~70m on mountain shoulders & steep flanks
+        float alpineZone = smoothstep(66.0, 118.0, vMacroTerrPos.y + (snowFractal - 0.5) * 28.0);
+        vec3 darkSlateRock = mix(vec3(0.042, 0.054, 0.072), vec3(0.132, 0.148, 0.175), cragGrain * 0.65 + (1.0 - jaggedRibs) * 0.35);
+        float steepRockMask = smoothstep(0.92, 0.58, terrN.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, darkSlateRock, alpineZone * clamp(0.55 + steepRockMask * 0.45, 0.0, 0.98));
+
+        // Organic fractal snowline starting around ~115m elevation (high alpine crowns, NO flat stripes!)
+        float snowlineJitter = (snowFractal - 0.5) * 38.0 - jaggedRibs * 16.0;
+        float altSnow = smoothstep(${(ALPINE_SNOWLINE_Y - 10.0).toFixed(1)} + snowlineJitter, ${(ALPINE_SNOWLINE_Y + 42.0).toFixed(1)} + snowlineJitter * 0.55, vMacroTerrPos.y);
+        // Carve crisp dark slate rock ribs & sheer cliff faces streaking naturally up through the snow cap
+        float effectiveSlopeN = terrN.y - jaggedRibs * 0.26 * (1.0 - smoothstep(0.93, 0.99, terrN.y)) - (1.0 - cragGrain) * 0.06;
+        float slopeStart = 0.56 + (snowFractal - 0.5) * 0.12 - altSnow * 0.05;
+        float slopeSnow = smoothstep(slopeStart, slopeStart + 0.18, effectiveSlopeN);
+        float windDrift = smoothstep(0.62, 0.86, snowNoiseDetail) * smoothstep(0.46, 0.72, terrN.y) * altSnow * 0.32;
+        float snowCover = clamp(altSnow * slopeSnow + windDrift, 0.0, 1.0);
+
+        if (snowCover > 0.002) {
+          float sunFacing = clamp(dot(terrN, normalize(uSunDir)) * 0.5 + 0.5, 0.0, 1.0);
+          float creviceAO = clamp(0.46 + 0.54 * (1.0 - jaggedRibs * 0.50) * (0.55 + 0.45 * snowNoiseDetail), 0.0, 1.0);
+          // Cool glacial-blue shadow crevices transitioning to crisp warm sunlit / pink-gold alpenglow peaks
+          vec3 glacialShadow = vec3(0.22, 0.38, 0.62) * (0.68 + 0.32 * creviceAO);
+          vec3 sunlitSnow = mix(vec3(0.84, 0.90, 0.96), uSnowAlpenglow * 1.12, clamp(0.48 + 0.52 * sunFacing, 0.0, 1.0));
+          vec3 snowAlbedo = mix(glacialShadow, sunlitSnow, smoothstep(0.22, 0.78, sunFacing));
+          snowAlbedo += uSnowAlpenglow * (pow(sunFacing, 2.4) * 0.24 * clamp(uSunIntensity, 0.25, 1.2));
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowAlbedo, snowCover);
+        }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         float grassRoughMask = smoothstep(0.65, 0.88, vMacroTerrNorm.y) * smoothstep(-8.0, 0.5, vMacroTerrPos.y);
-        roughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.92), grassRoughMask);`,
+        float snowRoughZone = smoothstep(${(ALPINE_SNOWLINE_Y - 6.0).toFixed(1)}, ${(ALPINE_SNOWLINE_Y + 40.0).toFixed(1)}, vMacroTerrPos.y) * smoothstep(0.52, 0.78, vMacroTerrNorm.y);
+        roughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.92), grassRoughMask);
+        roughnessFactor = mix(roughnessFactor, 0.76, snowRoughZone);`,
       );
   };
 
-  // Pass 4.5 Real Reflective Animated Canyon River Water (y = -42m)
-  // Standard PBR MeshStandardMaterial (low roughness + PMREM sky reflections) enhanced with
-  // dual-scrolling ripples, Fresnel sky-glint boost, deep slate-teal tint, and whitewater rapids/wheel foam.
+  // Pass 5 High-Velocity Realistic South Canyon River Water (y = -30.0m, 1 draw call, zero planar reflection passes!)
+  // - Dual-layer fast-scrolling animated normal maps driving rapid visible downstream current
+  // - Glacial blue-teal shallow-to-deep absorption + sharp Fresnel sky/mountain/HDRI reflections + sunlit wave sparkles
+  // - Animated whitewater foam ribbons, swirling V-wakes hugging all 16 river boulders & intense 16m waterwheel plunge churn
+  riverMaps.normalMap2.repeat.set(34, 7.5);
   const riverWater = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#203e4b'),
+    color: new THREE.Color('#ffffff'),
     map: riverMaps.map,
     roughnessMap: riverMaps.roughnessMap,
     normalMap: riverMaps.normalMap,
-    normalScale: new THREE.Vector2(1.25, 1.25),
-    roughness: 0.16,
-    metalness: 0.18,
-    envMapIntensity: 1.95,
+    normalScale: new THREE.Vector2(1.55, 1.55),
+    roughness: 0.12,
+    metalness: 0.08,
+    envMapIntensity: 1.35,
   });
+  riverWater.userData.isPass5RiverShader = true;
+  riverWater.customProgramCacheKey = () => 'pass5_glacial_rapids_v2';
   riverWater.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = sharedEnvUniforms.uTime;
+    shader.uniforms.uRiverPhase = sharedEnvUniforms.uRiverPhase;
+    shader.uniforms.uRiverFlowSpeed = sharedEnvUniforms.uRiverFlowSpeed;
+    shader.uniforms.uSunDir = sharedEnvUniforms.uSunDir;
+    shader.uniforms.uSunColor = sharedEnvUniforms.uSunColor;
+    shader.uniforms.uSunIntensity = sharedEnvUniforms.uSunIntensity;
+    shader.uniforms.uRiverSkyColor = sharedEnvUniforms.uRiverSkyColor;
+    shader.uniforms.uRiverNormalMap2 = { value: riverMaps.normalMap2 };
+    shader.uniforms.uBoulderWakes = sharedEnvUniforms.uBoulderWakes;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uTime;
+        uniform float uRiverPhase;
         varying vec3 vRiverWPos;
         varying vec2 vRiverUv;`,
       )
@@ -1950,60 +2286,139 @@ export function createWorldMaterialBank(
         `#include <begin_vertex>
         vRiverUv = uv;
         vec4 rWPos = modelMatrix * vec4(transformed, 1.0);
-        float swell = sin(rWPos.x * 0.18 - uTime * 2.2 + rWPos.z * 0.14) * 0.14
-                    + cos(rWPos.x * 0.34 - uTime * 3.1 - rWPos.z * 0.28) * 0.08;
+        // Fast downstream wave swell + turbulent chop around the 16m waterwheel plunge pool
+        float wheelDistV = length(rWPos.xz - vec2(10.5, 194.5));
+        float wheelChop = (1.0 - smoothstep(4.0, 18.0, wheelDistV)) * 0.22;
+        float swell = sin(rWPos.x * 0.22 - uRiverPhase * 4.4 + rWPos.z * 0.16) * (0.16 + wheelChop)
+                    + cos(rWPos.x * 0.41 - uRiverPhase * 6.2 - rWPos.z * 0.31) * (0.09 + wheelChop * 0.5);
         transformed.y += swell;
         vRiverWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       );
+
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uTime;
+        uniform float uRiverPhase;
+        uniform float uRiverFlowSpeed;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunIntensity;
+        uniform vec3 uRiverSkyColor;
+        uniform sampler2D uRiverNormalMap2;
+        uniform vec3 uBoulderWakes[16];
         varying vec3 vRiverWPos;
-        varying vec2 vRiverUv;`,
+        varying vec2 vRiverUv;
+        float rvHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float rvNoise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(rvHash(i), rvHash(i + vec2(1.0, 0.0)), u.x),
+            mix(rvHash(i + vec2(0.0, 1.0)), rvHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        // Dual-layer fast-scrolling animated normal perturbation for rapid rushing current & sparkling crests
+        vec2 nUv2 = vec2(vRiverWPos.x * 0.068 - uRiverPhase * 0.56, vRiverWPos.z * 0.095 + sin(vRiverWPos.x * 0.05 - uRiverPhase * 1.4) * 0.14);
+        vec3 nSample2 = texture2D(uRiverNormalMap2, nUv2).xyz * 2.0 - 1.0;
+        vec2 nUv3 = vec2(vRiverWPos.x * 0.135 - uRiverPhase * 0.92, vRiverWPos.z * 0.155 - uRiverPhase * 0.11);
+        vec3 nSample3 = texture2D(uRiverNormalMap2, nUv3).xyz * 2.0 - 1.0;
+        vec3 combinedWaveN = normalize(vec3((nSample2.xy * 0.55 + nSample3.xy * 0.45) * 0.95, 1.0));
+        normal = normalize(mix(normal, normalize(normal + vec3(combinedWaveN.x, combinedWaveN.y, 0.0) * 0.65), 0.72));`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Dual-scrolling crossed ripple interference for crisp water motion & specular breakup
-        float flow1 = sin(vRiverWPos.x * 0.55 - uTime * 3.6 + sin(vRiverWPos.z * 0.38) * 1.4);
-        float flow2 = sin(vRiverWPos.x * 0.92 - uTime * 5.2 - vRiverWPos.z * 0.64);
-        float ripple = (flow1 * 0.55 + flow2 * 0.45) * 0.5 + 0.5;
+        // 1. Elongated 6:1 downstream current filaments with turbulent eddy warp (flows strongly +X)
+        float eddyWarp = rvNoise(vec2(vRiverWPos.x * 0.055 - uRiverPhase * 0.85, vRiverWPos.z * 0.11)) * 1.4;
+        float nStreakA = rvNoise(vec2(vRiverWPos.x * 0.045 - uRiverPhase * 1.35, vRiverWPos.z * 0.34 + eddyWarp));
+        float nStreakB = rvNoise(vec2(vRiverWPos.x * 0.115 - uRiverPhase * 2.45, vRiverWPos.z * 0.72 - eddyWarp * 0.75));
+        float nMicro = rvNoise(vec2(vRiverWPos.x * 0.32 - uRiverPhase * 3.95, vRiverWPos.z * 1.18 + eddyWarp * 0.4));
+        float flowWave = nStreakA * 0.48 + nStreakB * 0.36 + nMicro * 0.16;
 
-        // Schlick Fresnel reflection lift (reflects overcast sky slate at grazing canyon views)
+        // 2. Deep glacial blue-teal channel absorption (linear RGB!) with luminous shallow turquoise shelves
+        float centerDist = abs(vRiverUv.y - 0.5);
+        float bankProx = smoothstep(0.22, 0.49, centerDist);
+        vec3 deepGlacial = vec3(0.008, 0.072, 0.125);
+        vec3 midTeal = vec3(0.018, 0.165, 0.225);
+        vec3 shallowTurquoise = vec3(0.042, 0.245, 0.285);
+        vec3 baseWater = mix(deepGlacial, midTeal, clamp(flowWave * 0.75 + bankProx * 0.45, 0.0, 1.0));
+        baseWater = mix(baseWater, shallowTurquoise, smoothstep(0.28, 0.48, centerDist) * 0.65);
+
+        // 3. Sharp Schlick Fresnel sky/mountain/canyon reflections (dark canyon walls hug banks, crisp sky center)
         vec3 viewDirW = normalize(cameraPosition - vRiverWPos);
-        float fresnel = pow(1.0 - max(0.0, viewDirW.y), 3.4);
+        float fresnel = pow(1.0 - max(0.0, viewDirW.y), 3.6);
+        vec3 canyonWallReflect = vec3(0.020, 0.036, 0.048) + uRiverSkyColor * 0.14;
+        vec3 skyReflectCol = mix(uRiverSkyColor * 0.72, canyonWallReflect, smoothstep(0.20, 0.47, centerDist) * 0.78);
+        vec3 waterCol = mix(baseWater, skyReflectCol, clamp(0.08 + fresnel * 0.52 + (nMicro - 0.5) * 0.06, 0.0, 0.72));
 
-        // Deep slate-teal core transitioning to luminous overcast sky-slate Fresnel reflections
-        vec3 deepWater = vec3(0.055, 0.145, 0.185);
-        vec3 skyReflect = vec3(0.42, 0.51, 0.56);
-        vec3 waterCol = mix(deepWater, skyReflect, clamp(fresnel * 0.85 + ripple * 0.14, 0.0, 0.92));
+        // 4. Crisp sunlit specular sparkles racing along fast wave crests!
+        vec3 waveN = normalize(vec3((nStreakB - 0.5) * 0.62 + (nMicro - 0.5) * 0.52, 1.0, (nStreakA - 0.5) * 0.55));
+        vec3 sunDirN = normalize(uSunDir);
+        vec3 halfVec = normalize(viewDirW + sunDirN);
+        float specGlint = pow(max(0.0, dot(waveN, halfVec)), 72.0) * smoothstep(0.45, 0.92, nMicro);
+        float broadSheen = pow(max(0.0, dot(waveN, halfVec)), 18.0) * 0.18;
+        waterCol += uSunColor * (specGlint * 1.95 + broadSheen) * clamp(uSunIntensity, 0.18, 1.25);
 
-        // Bank whitewater foam streaks along both rocky canyon edges + mid-stream rapids
-        float bankEdge = smoothstep(0.32, 0.49, abs(vRiverUv.y - 0.5));
-        float streakNoise = smoothstep(0.54, 0.88, ripple * 0.65 + sin(vRiverWPos.x * 0.24 - uTime * 2.8 + vRiverWPos.z * 1.1) * 0.35);
-        float midRapids = smoothstep(0.74, 0.95, ripple) * 0.55;
+        // 5. Crisp lacy animated whitewater foam ribbons racing down rapid channels & hugging canyon banks
+        float bankFoam = smoothstep(0.37, 0.49, centerDist) * smoothstep(0.44, 0.80, flowWave);
+        float rapidSignal = nStreakA * 0.52 + nStreakB * 0.48;
+        float channelRibbon1 = smoothstep(0.67, 0.86, rapidSignal) * (1.0 - smoothstep(0.30, 0.48, centerDist)) * (0.55 + 0.45 * nMicro);
+        float channelRibbon2 = smoothstep(0.74, 0.92, nStreakB * 0.58 + nMicro * 0.42) * 0.52;
 
-        // Rich churning whitewater foam pool around the 16m waterwheel plunge zone (x≈10.5, z≈194)
-        float distWheel = length(vRiverWPos.xz - vec2(10.5, 194.0));
-        float wheelChurn = (1.0 - smoothstep(5.5, 17.5, distWheel)) * (0.62 + 0.38 * sin(distWheel * 1.6 - uTime * 6.4));
-        // Downstream foam tail stretching eastward from the waterwheel paddles
-        float tailMask = smoothstep(6.0, 14.0, vRiverWPos.x) * (1.0 - smoothstep(14.0, 56.0, vRiverWPos.x))
-                       * (1.0 - smoothstep(4.0, 14.0, abs(vRiverWPos.z - 194.0)));
+        // 6. Swirling whitewater collars & sharp downstream V-wakes hugging ALL 16 emerging river boulders!
+        float boulderWakeFoam = 0.0;
+        for (int bi = 0; bi < 16; bi++) {
+          vec3 bSpec = uBoulderWakes[bi];
+          vec2 rel = vRiverWPos.xz - bSpec.xy;
+          float bDist = length(rel);
+          // Tight frothy collar hugging boulder waterline
+          float collar = (1.0 - smoothstep(bSpec.z * 0.85, bSpec.z * 1.62, bDist)) * smoothstep(0.28, 0.76, nMicro * 0.65 + nStreakB * 0.35);
+          // Downstream turbulent V-wake stretching +X behind the rock
+          float dxDown = rel.x;
+          if (dxDown > -bSpec.z * 0.4 && dxDown < bSpec.z * 8.0) {
+            float downT = clamp((dxDown + bSpec.z * 0.4) / (bSpec.z * 8.0), 0.0, 1.0);
+            float spreadW = bSpec.z * (0.68 + downT * 1.55);
+            float wakeCore = (1.0 - smoothstep(spreadW * 0.25, spreadW * 0.88, abs(rel.y))) * pow(1.0 - downT, 1.35);
+            float vEdge = exp(-pow((abs(rel.y) - spreadW * 0.58) / max(0.45, bSpec.z * 0.24), 2.0)) * (1.0 - downT * 0.70);
+            float wakeNoise = smoothstep(0.32, 0.76, nStreakB * 0.55 + nMicro * 0.45);
+            boulderWakeFoam = max(boulderWakeFoam, (wakeCore * 0.52 + vEdge * 0.95) * wakeNoise);
+          }
+          boulderWakeFoam = max(boulderWakeFoam, collar * 1.12);
+        }
 
-        float foamAmt = clamp(bankEdge * (0.55 + streakNoise * 0.65) + midRapids * 0.45 + wheelChurn * 0.95 + tailMask * streakNoise * 0.68, 0.0, 0.95);
-        vec3 foamCol = vec3(0.84, 0.89, 0.91);
-        diffuseColor.rgb = mix(waterCol, foamCol, foamAmt);`,
+        // 7. Intense churning whitewater plunge pool & racing foam tail beneath the 16m wooden waterwheel (10.5, 194.5)
+        float distWheel = length(vRiverWPos.xz - vec2(10.5, 194.5));
+        float wheelBoil = (1.0 - smoothstep(3.8, 15.5, distWheel)) * (0.64 + 0.36 * sin(distWheel * 2.1 - uRiverPhase * 8.6));
+        float wheelTail = smoothstep(5.0, 14.0, vRiverWPos.x) * (1.0 - smoothstep(14.0, 74.0, vRiverWPos.x))
+                        * (1.0 - smoothstep(3.2, 12.8, abs(vRiverWPos.z - 194.5)))
+                        * smoothstep(0.30, 0.75, nStreakA * 0.5 + nStreakB * 0.5);
+
+        float totalFoam = clamp(
+          bankFoam * 0.82 +
+          channelRibbon1 * 0.68 +
+          channelRibbon2 * 0.40 +
+          boulderWakeFoam * 0.98 +
+          wheelBoil * 1.05 +
+          wheelTail * 0.88,
+          0.0,
+          0.96
+        );
+        vec3 foamTint = mix(vec3(0.76, 0.86, 0.92), vec3(0.95, 0.98, 1.0), clamp(uSunIntensity * 0.72, 0.0, 1.0));
+        foamTint *= mix(vec3(1.0), uSunColor * 1.04, 0.16);
+        diffuseColor.rgb = mix(waterCol, foamTint, totalFoam);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        // Mirror-like low roughness on water troughs, rougher frothy whitewater on foam streaks
         float bankFoamR = smoothstep(0.36, 0.49, abs(vRiverUv.y - 0.5));
-        float distWR = length(vRiverWPos.xz - vec2(10.5, 194.0));
-        float wheelFoamR = 1.0 - smoothstep(5.0, 14.0, distWR);
-        roughnessFactor = clamp(0.09 + (bankFoamR * 0.45 + wheelFoamR * 0.55), 0.08, 0.78);`,
+        float distWR = length(vRiverWPos.xz - vec2(10.5, 194.5));
+        float wheelFoamR = 1.0 - smoothstep(4.0, 14.5, distWR);
+        roughnessFactor = clamp(0.065 + (bankFoamR * 0.44 + wheelFoamR * 0.62), 0.055, 0.80);`,
       );
   };
 
@@ -2081,6 +2496,7 @@ export function createWorldMaterialBank(
     normalScale: new THREE.Vector2(0.95, 0.95),
     roughness: 1.0,
     metalness: 0.04,
+    envMapIntensity: 1.25,
   });
 
   const marketConcentricPaver = new THREE.MeshStandardMaterial({
@@ -2250,8 +2666,8 @@ export function createWorldMaterialBank(
   // Attach balanced world-space weathering across street cobbles, plinths, timber, 4 facades & alternating roofs
   attachMacroWeatheringShader(housePlinthStone, 'wall_stone', 1.0);
   attachMacroWeatheringShader(houseTimberDark, 'timber', 1.0);
-  attachMacroWeatheringShader(streetCobbleRoad, 'cobble', 1.0);
-  attachMacroWeatheringShader(marketConcentricPaver, 'cobble', 0.92);
+  attachMacroWeatheringShader(streetCobbleRoad, 'cobble', 1.0, true);
+  attachMacroWeatheringShader(marketConcentricPaver, 'cobble', 0.92, false);
   attachMacroWeatheringShader(sidewalkCurbStone, 'wall_stone', 0.85);
   attachMacroWeatheringShader(wallCream, 'facade', 1.0);
   attachMacroWeatheringShader(wallOchre, 'facade', 1.0);
@@ -2371,17 +2787,18 @@ export function createWorldMaterialBank(
   const attachWindVertexShader = (
     mat: THREE.MeshStandardMaterial,
     options: {
-      mode: 'grass' | 'tall_grass' | 'wildflower' | 'kashful' | 'tree';
+      mode: 'grass' | 'tall_grass' | 'wheat' | 'wildflower' | 'kashful' | 'tree';
       amp: number;
       freq: number;
       gustBoost: number;
     },
   ) => {
     const isGrass = options.mode === 'grass' || options.mode === 'tall_grass';
+    const isWheat = options.mode === 'wheat';
     const isWildflower = options.mode === 'wildflower';
-    const hasDistFade = isGrass || isWildflower;
+    const hasDistFade = isGrass || isWheat || isWildflower;
     mat.customProgramCacheKey = () =>
-      `wind_v3_${options.mode}_${options.amp.toFixed(2)}_${options.freq.toFixed(3)}`;
+      `wind_v4_${options.mode}_${options.amp.toFixed(2)}_${options.freq.toFixed(3)}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = sharedEnvUniforms.uTime;
       shader.uniforms.uWindStrength = sharedEnvUniforms.uWindStrength;
@@ -2399,7 +2816,8 @@ export function createWorldMaterialBank(
           varying float vWindGust;
           varying float vTipFactor;
           varying float vFlowerPart;
-          varying vec3 vWindWorldPos;`,
+          varying vec3 vWindWorldPos;
+          varying vec3 vWindWorldNorm;`,
         )
         .replace(
           '#include <project_vertex>',
@@ -2412,7 +2830,7 @@ export function createWorldMaterialBank(
 
           ${
             hasDistFade
-              ? `// Smoothly shrink grass & wildflower height to 0.0 between 55m and 75m (hard cutoff past 75m, zero popping!)
+              ? `// Smoothly shrink grass, wheat & wildflower height to 0.0 between 55m and 75m (hard cutoff past 75m, zero popping!)
           float grassCamDist = length(windRootWorld.xz - cameraPosition.xz);
           float grassDistFade = 1.0 - smoothstep(55.0, 75.0, grassCamDist);
           windScaledPos *= grassDistFade;`
@@ -2420,10 +2838,13 @@ export function createWorldMaterialBank(
           }
 
           vec4 windLocal = vec4(windScaledPos, 1.0);
+          vec3 windLocalNorm = objectNormal;
           #ifdef USE_INSTANCING
             windLocal = instanceMatrix * windLocal;
+            windLocalNorm = mat3(instanceMatrix) * windLocalNorm;
           #endif
           vec4 windWorldPos = modelMatrix * windLocal;
+          vWindWorldNorm = normalize(mat3(modelMatrix) * windLocalNorm);
 
           float wStr = max(0.10, uWindStrength);
           float phaseBase = dot(windWorldPos.xz, uWindDir) * ${options.freq.toFixed(4)} - uTime * (1.65 + wStr * 2.45);
@@ -2438,11 +2859,11 @@ export function createWorldMaterialBank(
                 ? 'clamp(position.y / 2.5, 0.0, 1.0)'
                 : 'smoothstep(1.8, 10.5, position.y)'
           };
-          float bendWeight = pow(tipFactor, ${options.mode === 'tall_grass' ? '1.52' : '1.68'});
+          float bendWeight = pow(tipFactor, ${options.mode === 'tall_grass' || isWheat ? '1.52' : '1.68'});
 
           float push = (0.26 + gust01 * ${options.gustBoost.toFixed(2)} + flutter) * wStr * ${options.amp.toFixed(3)} * bendWeight ${hasDistFade ? '* grassDistFade' : ''};
           windWorldPos.xz += uWindDir * push;
-          windWorldPos.y -= abs(push) * ${options.mode === 'tree' ? '0.06' : options.mode === 'tall_grass' ? '0.28' : '0.22'};
+          windWorldPos.y -= abs(push) * ${options.mode === 'tree' ? '0.06' : options.mode === 'tall_grass' || isWheat ? '0.26' : '0.22'};
           vWindGust = gust01 * bendWeight * wStr;
           vTipFactor = tipFactor;
           vFlowerPart = uv.x;
@@ -2452,7 +2873,7 @@ export function createWorldMaterialBank(
           gl_Position = projectionMatrix * mvPosition;`,
         );
 
-      if (isGrass || isWildflower || options.mode === 'kashful') {
+      if (isGrass || isWheat || isWildflower || options.mode === 'kashful') {
         shader.fragmentShader = shader.fragmentShader
           .replace(
             '#include <common>',
@@ -2462,7 +2883,8 @@ export function createWorldMaterialBank(
             varying float vWindGust;
             varying float vTipFactor;
             varying float vFlowerPart;
-            varying vec3 vWindWorldPos;`,
+            varying vec3 vWindWorldPos;
+            varying vec3 vWindWorldNorm;`,
           )
           .replace(
             '#include <color_fragment>',
@@ -2477,7 +2899,19 @@ export function createWorldMaterialBank(
             float wfBacklit = pow(max(0.0, dot(wfViewDir, normalize(uSunDir))), 2.4) * uSunIntensity;
             petalCol *= (1.06 + wfBacklit * 0.40 + vWindGust * 0.14);
             diffuseColor.rgb = mix(stemCol, petalCol, petalMask);`
-              : `#include <color_fragment>
+              : isWheat
+                ? `#include <color_fragment>
+            // Pass 5.2 Golden Wheat: rolling wind-wave amber sheen + warm backlit subsurface glow max(dot(-N, L), 0.0)
+            vec3 wheatSunDir = normalize(uSunDir);
+            vec3 wheatViewDir = normalize(vWindWorldPos - cameraPosition);
+            float wheatSubsurf = max(0.0, dot(-normalize(vWindWorldNorm), wheatSunDir));
+            float wheatForward = pow(max(0.0, dot(wheatViewDir, wheatSunDir)), 2.6);
+            float earMask = smoothstep(0.35, 0.85, vFlowerPart);
+            float wheatGlow = clamp((wheatSubsurf * 0.34 + wheatForward * 0.66) * (0.35 + 0.65 * earMask) * uSunIntensity, 0.0, 0.55);
+            vec3 goldenSheen = vec3(0.86, 0.60, 0.14);
+            diffuseColor.rgb = mix(diffuseColor.rgb, goldenSheen, clamp(vWindGust * 0.28 + wheatGlow * 0.42, 0.0, 0.52));
+            diffuseColor.rgb += vec3(0.28, 0.18, 0.03) * wheatGlow * clamp(vTipFactor, 0.2, 1.0);`
+                : `#include <color_fragment>
             // Ghost-of-Tsushima rolling wind-wave sheen + cheap sunlit tip backlight glow (calibrated in LINEAR RGB!)
             vec3 grassViewDir = normalize(vWindWorldPos - cameraPosition);
             float sunBacklight = pow(max(0.0, dot(grassViewDir, normalize(uSunDir))), 3.0);
@@ -2895,6 +3329,17 @@ export function createWorldMaterialBank(
   });
   attachWindVertexShader(tallWildGrass, { mode: 'tall_grass', amp: 0.82, freq: 0.056, gustBoost: 1.55 });
 
+  // 4a-ii. Pass 5.2 — Golden Swaying Wheat / Barley Field (ZERO alphaTest, backlit amber subsurface glow!)
+  const goldenWheat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#ffffff'),
+    vertexColors: true,
+    roughness: 0.84,
+    metalness: 0.0,
+    envMapIntensity: 0.14,
+    side: THREE.DoubleSide,
+  });
+  attachWindVertexShader(goldenWheat, { mode: 'wheat', amp: 0.78, freq: 0.060, gustBoost: 1.52 });
+
   // 4b. Pass 4.7 Instanced 3D Wildflower Blossom Fields (synchronized rolling wind + 55m–75m taper, ZERO alphaTest!)
   const wildflowerBlossom = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#ffffff'),
@@ -2955,11 +3400,11 @@ export function createWorldMaterialBank(
         // Subtle atmospheric dust-ray shimmer slicing through swaying canopy leaves
         float shimmer = 0.86 + 0.14 * sin(vUv.x * 9.0 + uTime * 0.65 + vRayWorldPos.x * 0.07);
         float alpha = lateralFade * topFade * bottomFade * fresnelFace * nearFade * farFade * shimmer;
-        alpha *= 0.44 * clamp(uSunIntensity, 0.25, 1.25) * uGodRayOpacity;
+        alpha *= 0.24 * clamp(uSunIntensity, 0.25, 1.25) * uGodRayOpacity;
 
         if (alpha < 0.002) discard;
-        // HDR linear boost so sunlit volumetric shafts stay poetically visible under AgX tone mapping
-        gl_FragColor = vec4(uRayColor * (1.45 * alpha), alpha);
+        // Soft atmospheric linear boost so sunlit volumetric shafts stay delicate under AgX tone mapping
+        gl_FragColor = vec4(uRayColor * (1.16 * alpha), alpha);
       }
     `,
     transparent: true,
@@ -3140,6 +3585,7 @@ export function createWorldMaterialBank(
     highlandShrub,
     flowingGrass,
     tallWildGrass,
+    goldenWheat,
     wildflowerBlossom,
     canopyGodRay,
     kashfulStalk,
@@ -3172,6 +3618,7 @@ export function createWorldMaterialBank(
     riverMaps.map,
     riverMaps.roughnessMap,
     riverMaps.normalMap,
+    riverMaps.normalMap2,
     cobbleSurf.map,
     cobbleSurf.roughnessMap,
     cobbleSurf.normalMap,
@@ -3332,6 +3779,7 @@ export function createWorldMaterialBank(
     grassTuft,
     flowingGrass,
     tallWildGrass,
+    goldenWheat,
     wildflowerBlossom,
     canopyGodRay,
     kashfulStalk,
@@ -3372,21 +3820,34 @@ export function createWorldMaterialBank(
       approachRoad.needsUpdate = true;
       exitRoad.needsUpdate = true;
     },
-    updateRiverFlow(elapsedSec: number) {
+    updateRiverFlow(dt: number, elapsedSec: number, flowSpeed: number) {
+      const clampedSpeed = Math.max(0.15, Math.min(3.5, flowSpeed));
       sharedEnvUniforms.uTime.value = elapsedSec;
-      riverMaps.map.offset.x = -elapsedSec * 0.28;
-      riverMaps.normalMap.offset.x = -elapsedSec * 0.42;
-      riverMaps.normalMap.offset.y = Math.sin(elapsedSec * 0.45) * 0.08;
-      riverMaps.roughnessMap.offset.x = -elapsedSec * 0.28;
-      waterfallTex.offset.y = elapsedSec * 1.48;
+      sharedEnvUniforms.uRiverFlowSpeed.value = clampedSpeed;
+      sharedEnvUniforms.uRiverPhase.value += dt * clampedSpeed;
+      const phase = sharedEnvUniforms.uRiverPhase.value;
+      riverMaps.map.offset.x = -phase * 0.52;
+      riverMaps.normalMap.offset.x = -phase * 0.74;
+      riverMaps.normalMap.offset.y = Math.sin(phase * 0.55) * 0.09;
+      riverMaps.roughnessMap.offset.x = -phase * 0.52;
+      waterfallTex.offset.y = phase * 1.42;
     },
     updateWind(elapsedSec: number, windStrength: number) {
       sharedEnvUniforms.uTime.value = elapsedSec;
       sharedEnvUniforms.uWindStrength.value = Math.max(0, Math.min(1, windStrength));
     },
-    updateSunLighting(sunDir: THREE.Vector3, sunIntensityNorm: number) {
+    updateSunLighting(
+      sunDir: THREE.Vector3,
+      sunIntensityNorm: number,
+      sunColor?: THREE.Color,
+      riverSkyColor?: THREE.Color,
+      snowAlpenglow?: THREE.Color,
+    ) {
       sharedEnvUniforms.uSunDir.value.copy(sunDir).normalize();
       sharedEnvUniforms.uSunIntensity.value = Math.max(0.1, Math.min(1.25, sunIntensityNorm));
+      if (sunColor) sharedEnvUniforms.uSunColor.value.copy(sunColor);
+      if (riverSkyColor) sharedEnvUniforms.uRiverSkyColor.value.copy(riverSkyColor);
+      if (snowAlpenglow) sharedEnvUniforms.uSnowAlpenglow.value.copy(snowAlpenglow);
     },
     updateCameraPos(cameraPos: THREE.Vector3) {
       sharedEnvUniforms.uCamPos.value.copy(cameraPos);

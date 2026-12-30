@@ -20,41 +20,55 @@ import {
   type SpatialChunkBounds,
   buildSolid3TriGrassTuftGeometry,
   buildWildflowerClusterGeometry,
+  getSpatialTileCoords,
   isGrassChunkVisible,
   partitionIntoSpatialChunks,
   sampleWildflowerDriftColor,
+  shouldTreeChunkCastShadow,
 } from './biomeSpatial';
 import {
-  SPACE_COLONIZATION_ARCHETYPES,
-  type SpaceColonizationArchetypeId,
-  buildAllSpaceColonizationArchetypes,
-} from './spaceColonizationTree';
+  EZ_TREE_ARCHETYPE_IDS,
+  type EzTreeArchetypeId,
+  buildAllEzTreeArchetypes,
+} from './ezTreeArchetypes';
+import { getEastRoadZ } from './roadProfile';
+import {
+  buildWheatFieldAndFarmBorder,
+  isInsideWestWheatField,
+} from './wheatFieldBuilder';
 
 /**
- * Pass 4.7 (Sheet LD-107) — Space Colonization Forest, "Forest of Grass" Meadow,
- * Instanced Wildflower Blossom Drifts & Volumetric Canopy God Rays:
+ * Pass 5.2 — Realistic @dgreenheck/ez-tree 64m-Chunked Forest, Golden Swaying Wheat Field,
+ * "Forest of Grass" Meadow, Instanced Wildflower Blossom Drifts & Volumetric Canopy God Rays:
  *
- * - 4 Pre-Baked Runions Space Colonization Archetypes (Oak/Maple, Tall Beech, Highland Pine,
- *   Twisting Roadside Arch) GPU-instanced in strictly 8 draw calls total (4 bark + 4 foliage),
- *   with custom 90m shadow-distance depth shaders & overarching canopy tunnel framing the West Approach.
+ * - 5 Pre-Baked Medium-Poly @dgreenheck/ez-tree Archetypes (Oak Medium, Ash Medium, Pine Medium,
+ *   Aspen Medium, Gnarled Overarching Roadside Oak) scattered across West Approach, surrounding hills,
+ *   and East Escape valley flanks in 64m × 64m frustum-culled GPU InstancedMesh chunks
+ *   (strictly <= 2 biome-coherent species per tile so live draw calls stay well under 450,
+ *   and dynamic castShadow = false on every chunk > 90m from camera!).
+ * - Golden Swaying Wheat Field on the LEFT (-Z) side of West Approach Road with low split-rail
+ *   fences, rustic stone border wall patch, 4 tied straw hay bales, and wildflower fence tufts.
  * - "Forest of Grass" in 64m × 64m frustum-culled GPU-instanced chunks (solid 3-tri blades, ZERO alphaTest,
- *   castShadow = false, forceVisibleOnGlbExport = true):
- *     * Layer A — Dense Meadow Carpet (0.35m–0.55m) hugging muddy road tracks & slopes (zero bare gaps).
- *     * Layer B — Tall Wild Grass Swells (1.0m–1.6m) billowing along tree roots, road verges & crests.
- *     * Layer C — Feathery Kashful Plumes (1.7m–2.3m) tucked along South River banks & shady road hollows.
- * - Instanced 3D Wildflower Blossom Fields in 64m × 64m chunks (smooth 2D noise color drifts of pink,
- *   lavender, white, crimson & golden-yellow) with live Blossom Field Density scaling.
+ *   castShadow = false, forceVisibleOnGlbExport = true).
  * - 12 Diagonal Volumetric Canopy God-Ray Light-Shafts merged into 1 draw call (excludeFromGlbExport = true)
  *   + drifting sunlit leaves & wildflower petals across the West Approach canopy tunnel.
  */
 
 export interface OuterBiomeStats {
   oakCount: number;
+  ashCount: number;
   beechCount: number;
   pineCount: number;
+  aspenCount: number;
   roadsideCount: number;
   treeCount: number;
   treeDrawCalls: number;
+  ezTreeChunkCount: number;
+  wheatCount: number;
+  westWheatCount: number;
+  eastWheatCount: number;
+  wheatChunkCount: number;
+  wheatHayBaleCount: number;
   meadowGrassCount: number;
   tallGrassCount: number;
   wildflowerCount: number;
@@ -70,7 +84,7 @@ export interface OuterBiomeStats {
   wildflowerChunkCount: number;
   totalSpatialChunks: number;
   outerBiomeTriangles: number;
-  treeSamples: Array<{ x: number; z: number; species: SpaceColonizationArchetypeId }>;
+  treeSamples: Array<{ x: number; z: number; species: EzTreeArchetypeId }>;
 }
 
 export interface OuterBiomeBuildResult {
@@ -103,7 +117,7 @@ interface TreePlacement {
   ry: number;
   rx: number;
   rz: number;
-  species: SpaceColonizationArchetypeId;
+  species: EzTreeArchetypeId;
   tint: number;
   sunBias: number;
 }
@@ -305,7 +319,7 @@ function buildOrganicBoulderGeometry(): THREE.BufferGeometry {
     const flatBase = vy < -0.35 ? 0.62 : 0.92;
     pos.setXYZ(i, vx * scale * 1.12, vy * scale * flatBase, vz * scale);
   }
-  const faceted = raw.toNonIndexed();
+  const faceted = raw.index ? raw.toNonIndexed() : raw.clone();
   raw.dispose();
   faceted.computeVertexNormals();
   return faceted;
@@ -446,21 +460,58 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
   let outerBiomeTriangles = 0;
 
   // =========================================================================
-  // 1. SPACE COLONIZATION TREE ENGINE (4 PRE-BAKED ARCHETYPES, STRICTLY 8 DRAW CALLS!)
-  //    - 4 Bark InstancedMeshes + 4 Botanical Sprig Foliage InstancedMeshes = 8 draw calls total!
-  //    - Dense overarching Oak & Roadside Arch trees tightly frame BOTH flanks of the winding
-  //      West Approach road (keeping strict ±4.5m road clearance & 25m West Gate apron reveal).
-  //    - Custom 90m shadow-distance depth shaders cast real-time shadows ONLY on near trees (<=90m).
+  // 1. REALISTIC @dgreenheck/ez-tree FOREST (5 MEDIUM-POLY ARCHETYPES, 64m × 64m CHUNKED!)
+  //    - 5 EZ-Tree Archetypes (Oak, Ash, Pine, Aspen, Gnarled Roadside Oak) pre-baked ONCE.
+  //    - Partitioned into 64m × 64m frustum-culled GPU InstancedMesh chunks (strictly <= 2 species
+  //      per tile so live draw calls stay comfortably < 450 on Ryzen 5 5600G).
+  //    - Dynamic per-chunk castShadow = false beyond 90m from camera + custom 90m depth shader.
+  //    - Keeps the LEFT (-Z) West Golden Wheat Field completely sunlit & tree-free!
   // =========================================================================
-  const archetypes = buildAllSpaceColonizationArchetypes();
+  const archetypes = buildAllEzTreeArchetypes();
 
-  const placementsBySpecies: Record<SpaceColonizationArchetypeId, TreePlacement[]> = {
-    oak: [],
-    beech: [],
-    pine: [],
-    roadside: [],
+  const allTreePlacements: TreePlacement[] = [];
+  const speciesCounts: Record<EzTreeArchetypeId, number> = {
+    oak: 0,
+    ash: 0,
+    pine: 0,
+    aspen: 0,
+    roadside_oak: 0,
   };
-  const allTreeSamples: Array<{ x: number; z: number; species: SpaceColonizationArchetypeId }> = [];
+  const allTreeSamples: Array<{ x: number; z: number; species: EzTreeArchetypeId }> = [];
+
+  /**
+   * Deterministic biome-coherent species per 64m × 64m tile (alternating all 5 EZ-Tree species
+   * across neighboring tiles) so forests look richly mixed while keeping live draw calls << 450!
+   */
+  const pickTileSpecies = (
+    x: number,
+    z: number,
+    preferRoadside: boolean,
+    _r: number,
+  ): EzTreeArchetypeId => {
+    const [tx, tz] = getSpatialTileCoords(x, z);
+    const tileHash = Math.abs(tx * 73856093 ^ tz * 19349663) % 4;
+    if (preferRoadside) {
+      return tileHash % 2 === 0 ? 'roadside_oak' : 'oak';
+    }
+    if (x > 160) {
+      // East Escape Valley woodland flanks: sunlit pines, aspens, ash & oak groves across tiles
+      if (tileHash === 0) return 'pine';
+      if (tileHash === 1) return 'aspen';
+      if (tileHash === 2) return 'ash';
+      return 'oak';
+    }
+    if (Math.abs(z) > 155 || x < -420) {
+      // High surrounding hills & canyon rim: alpine pine + highland aspen/ash
+      if (tileHash === 0 || tileHash === 2) return 'pine';
+      return tileHash === 1 ? 'aspen' : 'ash';
+    }
+    // Western highland woods around West Approach: oak, ash, aspen & pine groves
+    if (tileHash === 0) return 'oak';
+    if (tileHash === 1) return 'ash';
+    if (tileHash === 2) return 'aspen';
+    return 'pine';
+  };
 
   const isTreeLocationValid = (
     x: number,
@@ -474,8 +525,12 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     if (x > -(TOWN_APOTHEM + APRON_CLEAR_WIDTH + 3.0) && x < -TOWN_APOTHEM && Math.abs(z) < 44) {
       return false;
     }
-    // East Exit Road strictly tree-free (±96m clear sightline!)
-    if (x > EAST_ROAD_START_X - 4 && x < EAST_ROAD_END_X + 20 && Math.abs(z) < 96) {
+    // Keep the LEFT (-Z) Golden Wheat Field completely sunny & tree-free!
+    if (isInsideWestWheatField(x, z, 2.8)) {
+      return false;
+    }
+    // East Exit Road strictly tree-free (±64m clear sunset sightline around getEastRoadZ!)
+    if (x > EAST_ROAD_START_X - 4 && x < EAST_ROAD_END_X + 60 && Math.abs(z - getEastRoadZ(x)) < 64) {
       return false;
     }
     // West Approach Road clear track (strictly >= ±4.5m off road centerline)
@@ -504,37 +559,32 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     return true;
   };
 
-  // 1A. Hero Overarching West Approach Forest Canopy Tunnel (~110 overarching trees tightly flanking BOTH sides)
-  //     Oriented via atan2(-dz, dx) so their asymmetric +X limbs reach naturally OVER the winding road!
-  for (let x = -194; x >= -538; x -= 8.8) {
-    const roadZ = getWestRoadZ(x);
+  // 1A. Hero Overarching West Approach Forest Canopy Tunnel
+  //     Right side (+Z) runs the full West Approach; Left side (-Z) frames the deep forest west of the golden wheat field!
+  for (let x = -194; x >= -538; x -= 9.2) {
     for (const side of [-1, 1] as const) {
-      // Leave rhythmic dappled canopy sun breaks so diagonal god rays pour onto the road!
       if (rand() < 0.14) continue;
 
-      const jitterX = (rand() - 0.5) * 4.4;
+      const jitterX = (rand() - 0.5) * 4.2;
       const tx = x + jitterX;
       const localRoadZ = getWestRoadZ(tx);
-      // Place trunks 5.4m–9.4m from road centerline (strictly clear of ±4.5m track!)
-      const lateral = 5.4 + rand() * 4.2;
+      const lateral = 5.6 + rand() * 4.4;
       const tz = localRoadZ + side * lateral;
 
-      if (!isTreeLocationValid(tx, tz, 5.2, 5.6)) continue;
+      if (!isTreeLocationValid(tx, tz, 5.2, 5.8)) continue;
 
-      const species: SpaceColonizationArchetypeId =
-        rand() < 0.52 ? 'roadside' : rand() < 0.86 ? 'oak' : 'beech';
+      const species = pickTileSpecies(tx, tz, true, rand());
       const arch = archetypes[species];
-      // Target standing height 11.5m–17.5m framing the West Approach like an ancient cathedral arch
-      const targetH = 11.8 + rand() * 5.8;
+      const targetH = 11.8 + rand() * 5.6;
       const sUniform = targetH / Math.max(8.5, arch.heightM);
 
-      // Aim local +X overarching crown strictly inward toward road centerline (+ subtle organic yaw jitter)
+      // Aim local +X overarching crown strictly inward toward road centerline
       const dzToRoad = localRoadZ - tz;
       const dxAlongRoad = (rand() - 0.5) * 3.5;
       const archYaw = Math.atan2(-dzToRoad, dxAlongRoad) + (rand() - 0.5) * 0.42;
 
       const gy = getGroundY(tx, tz);
-      placementsBySpecies[species].push({
+      allTreePlacements.push({
         x: tx,
         y: gy - 0.12,
         z: tz,
@@ -548,70 +598,66 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
         tint: rand(),
         sunBias: 0.5 + rand() * 0.5,
       });
+      speciesCounts[species]++;
       allTreeSamples.push({ x: tx, z: tz, species });
     }
   }
 
-  // 1B. Deep Highland Forest, Hillside Stands & Valley Framing (~470 additional varied Space Colonization trees)
-  const TARGET_TOTAL_TREES = 580;
+  // 1B. Deep Highland Forest, Hillside Stands, Wheat-Field Tree Line & East Escape Valley Woodland Edges
+  const TARGET_TOTAL_TREES = 560;
   let attempts = 0;
-  while (allTreeSamples.length < TARGET_TOTAL_TREES && attempts < 16000) {
+  while (allTreeSamples.length < TARGET_TOTAL_TREES && attempts < 18000) {
     attempts++;
     const roll = rand();
     let x = 0;
     let z = 0;
 
-    if (roll < 0.44) {
-      // Second & third rank woodland framing the West Approach canopy corridor
-      x = -188 - rand() * 385;
-      const side = rand() < 0.5 ? -1 : 1;
-      const offset = 10.5 + Math.pow(rand(), 1.32) * 145;
+    if (roll < 0.36) {
+      // Second & third rank woodland framing the West Approach & backing the north edge of the wheat field
+      x = -182 - rand() * 380;
+      const side = rand() < 0.52 ? -1 : 1;
+      const offset = 11.5 + Math.pow(rand(), 1.3) * 145;
       z = getWestRoadZ(x) + side * offset;
-    } else if (roll < 0.72) {
+    } else if (roll < 0.58) {
       // Rolling Western Highland Hillsides
-      x = -590 + rand() * 405;
-      z = -285 + rand() * 525;
-    } else if (roll < 0.88) {
+      x = -560 + rand() * 385;
+      z = -255 + rand() * 485;
+    } else if (roll < 0.72) {
       // North & South outer valley flanks framing the slate-stone fortress
-      x = -215 + rand() * 385;
+      x = -205 + rand() * 370;
       const side = rand() < 0.54 ? -1 : 1;
-      z = side * (174 + rand() * 112);
+      z = side * (174 + rand() * 96);
+    } else if (roll < 0.88) {
+      // Pass 5.2 East Escape Valley woodland edges framing the sweeping sunset highway (> ±66m clear!)
+      x = 190 + rand() * 460;
+      const side = rand() < 0.5 ? -1 : 1;
+      z = getEastRoadZ(x) + side * (66 + Math.pow(rand(), 1.15) * 135);
     } else {
       // South River Canyon rim woodland overlooking the cliffs
-      x = -230 + rand() * 520;
+      x = -220 + rand() * 480;
       const cz = getCanyonCenterZ(x);
       const hw = getCanyonHalfWidth(x);
       const side = rand() < 0.44 ? -1 : 1;
-      z = cz + side * (hw + 12 + rand() * 48);
+      z = cz + side * (hw + 12 + rand() * 42);
     }
 
-    if (!isTreeLocationValid(x, z, 6.2, 4.4)) continue;
+    if (!isTreeLocationValid(x, z, 6.2, 5.2)) continue;
 
     // Leave natural sunlit wildflower glades breathing among deeper hillside stands
     const groveNoise = fbm2D(x * 0.017 + 2.1, z * 0.017 - 1.3, 2, 7421);
     const nearWestRoad = x < -184 && Math.abs(z - getWestRoadZ(x)) < 28;
     if (groveNoise < 0.28 && !nearWestRoad && rand() > 0.22) continue;
 
-    const speciesRoll = rand();
-    const species: SpaceColonizationArchetypeId =
-      speciesRoll < 0.30
-        ? 'oak'
-        : speciesRoll < 0.58
-          ? 'beech'
-          : speciesRoll < 0.84
-            ? 'pine'
-            : 'roadside';
-
+    const species = pickTileSpecies(x, z, false, rand());
     const arch = archetypes[species];
-    // Varied natural forest heights: 10m – 19m
     const targetH =
-      species === 'pine' || species === 'beech'
-        ? 12.2 + rand() * 6.8
-        : 10.2 + rand() * 6.2;
+      species === 'pine' || species === 'ash'
+        ? 12.4 + rand() * 6.4
+        : 10.6 + rand() * 5.8;
     const sUniform = targetH / Math.max(8.5, arch.heightM);
     const gy = getGroundY(x, z);
 
-    placementsBySpecies[species].push({
+    allTreePlacements.push({
       x,
       y: gy - 0.14,
       z,
@@ -619,94 +665,112 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
       sy: sUniform * (0.92 + rand() * 0.20),
       sz: sUniform * (0.90 + rand() * 0.22),
       ry: rand() * Math.PI * 2,
-      rx: (rand() - 0.5) * 0.07,
-      rz: (rand() - 0.5) * 0.07,
+      rx: (rand() - 0.5) * 0.06,
+      rz: (rand() - 0.5) * 0.06,
       species,
       tint: rand(),
       sunBias: rand(),
     });
+    speciesCounts[species]++;
     allTreeSamples.push({ x, z, species });
   }
 
-  // Instantiate strictly 8 GPU-InstancedMeshes (4 bark + 4 foliage) with 90m GPU shadow cutoff!
+  // Partition EZ-Trees into 64m × 64m frustum-culled GPU InstancedMesh chunks (grouped by tile + species)!
   const forestGroup = new THREE.Group();
-  forestGroup.name = 'SPACE_COLONIZATION_FOREST';
+  forestGroup.name = 'EZ_TREE_FOREST_64M_CHUNKS';
   let treeDrawCalls = 0;
+  let ezTreeChunkCount = 0;
 
-  for (const id of SPACE_COLONIZATION_ARCHETYPES) {
-    const list = placementsBySpecies[id];
+  const dynamicTreeShadowChunks: Array<{
+    barkMesh: THREE.InstancedMesh;
+    leafMesh: THREE.InstancedMesh;
+    bounds: SpatialChunkBounds;
+  }> = [];
+
+  for (const id of EZ_TREE_ARCHETYPE_IDS) {
+    const speciesList = allTreePlacements.filter((p) => p.species === id);
+    if (speciesList.length === 0) continue;
     const arch = archetypes[id];
-    if (list.length === 0) continue;
+    const tileChunks = partitionIntoSpatialChunks(speciesList);
 
-    const barkInst = new THREE.InstancedMesh(arch.woodGeo, materials.pineBark, list.length);
-    barkInst.name = `SC_TREE_BARK_${id.toUpperCase()}`;
-    barkInst.castShadow = true;
-    barkInst.receiveShadow = true;
-    barkInst.customDepthMaterial = materials.treeBarkDepthMat;
+    for (const chunk of tileChunks.values()) {
+      const list = chunk.items;
+      const barkInst = new THREE.InstancedMesh(arch.woodGeo, materials.pineBark, list.length);
+      barkInst.name = `EZ_TREE_BARK_${id.toUpperCase()}_${chunk.key}`;
+      barkInst.castShadow = true;
+      barkInst.receiveShadow = true;
+      barkInst.customDepthMaterial = materials.treeBarkDepthMat;
+      barkInst.userData.forceVisibleOnGlbExport = true;
+      barkInst.userData.ezSpecies = id;
 
-    const leafInst = new THREE.InstancedMesh(arch.foliageGeo, materials.treeFoliage, list.length);
-    leafInst.name = `SC_TREE_FOLIAGE_${id.toUpperCase()}`;
-    leafInst.castShadow = true;
-    leafInst.receiveShadow = true;
-    leafInst.customDepthMaterial = materials.treeFoliageDepthMat;
+      const leafInst = new THREE.InstancedMesh(arch.foliageGeo, materials.treeFoliage, list.length);
+      leafInst.name = `EZ_TREE_LEAF_${id.toUpperCase()}_${chunk.key}`;
+      leafInst.castShadow = true;
+      leafInst.receiveShadow = true;
+      leafInst.customDepthMaterial = materials.treeFoliageDepthMat;
+      leafInst.userData.forceVisibleOnGlbExport = true;
+      leafInst.userData.ezSpecies = id;
 
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(p.rx, p.ry, p.rz);
-      dummy.scale.set(p.sx, p.sy, p.sz);
-      dummy.updateMatrix();
-      barkInst.setMatrixAt(i, dummy.matrix);
-      leafInst.setMatrixAt(i, dummy.matrix);
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(p.rx, p.ry, p.rz);
+        dummy.scale.set(p.sx, p.sy, p.sz);
+        dummy.updateMatrix();
+        barkInst.setMatrixAt(i, dummy.matrix);
+        leafInst.setMatrixAt(i, dummy.matrix);
 
-      // Deep rich forest green / dark emerald / sunlit olive per-instance leaf variation (ZERO silvery-mint!)
-      if (id === 'pine') {
-        color.setRGB(
-          0.52 + p.tint * 0.14,
-          0.78 + p.tint * 0.16,
-          0.48 + p.tint * 0.12,
-        );
-      } else if (id === 'beech') {
-        color.setRGB(
-          0.60 + p.tint * 0.18,
-          0.86 + p.tint * 0.16,
-          0.44 + p.tint * 0.12,
-        );
-      } else if (id === 'roadside') {
-        // Warm sunlit olive-emerald overarching tunnel canopy
-        color.setRGB(
-          0.68 + p.tint * 0.22,
-          0.90 + p.tint * 0.16,
-          0.42 + p.tint * 0.12,
-        );
-      } else {
-        // Deep lush oak emerald-olive
-        color.setRGB(
-          0.62 + p.tint * 0.20,
-          0.88 + p.tint * 0.16,
-          0.44 + p.tint * 0.12,
-        );
+        if (p.y < minY) minY = p.y;
+        const topY = p.y + arch.heightM * p.sy;
+        if (topY > maxY) maxY = topY;
+
+        // Deep rich natural highland forest greens (ZERO silvery-mint!)
+        if (id === 'pine') {
+          color.setRGB(0.50 + p.tint * 0.14, 0.78 + p.tint * 0.15, 0.48 + p.tint * 0.12);
+        } else if (id === 'aspen') {
+          // Sunlit chartreuse-gold-green aspen leaves
+          color.setRGB(0.76 + p.tint * 0.22, 0.94 + p.tint * 0.14, 0.40 + p.tint * 0.12);
+        } else if (id === 'ash') {
+          color.setRGB(0.58 + p.tint * 0.18, 0.86 + p.tint * 0.16, 0.44 + p.tint * 0.12);
+        } else if (id === 'roadside_oak') {
+          color.setRGB(0.68 + p.tint * 0.20, 0.90 + p.tint * 0.15, 0.42 + p.tint * 0.12);
+        } else {
+          color.setRGB(0.62 + p.tint * 0.18, 0.88 + p.tint * 0.16, 0.44 + p.tint * 0.12);
+        }
+        leafInst.setColorAt(i, color);
       }
-      leafInst.setColorAt(i, color);
+
+      barkInst.instanceMatrix.needsUpdate = true;
+      leafInst.instanceMatrix.needsUpdate = true;
+      if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
+
+      // Expand XZ chunk bounds by 6.5m to cover overhanging EZ-Tree crowns tightly
+      const expandedBounds: SpatialChunkBounds = {
+        minX: chunk.bounds.minX - 6.5,
+        maxX: chunk.bounds.maxX + 6.5,
+        minZ: chunk.bounds.minZ - 6.5,
+        maxZ: chunk.bounds.maxZ + 6.5,
+        centerX: chunk.bounds.centerX,
+        centerZ: chunk.bounds.centerZ,
+      };
+      setChunkInstancedBounds(barkInst, expandedBounds, minY - 0.5, maxY + 1.0);
+      setChunkInstancedBounds(leafInst, expandedBounds, minY - 0.5, maxY + 1.5);
+
+      forestGroup.add(barkInst, leafInst);
+      dynamicTreeShadowChunks.push({ barkMesh: barkInst, leafMesh: leafInst, bounds: expandedBounds });
+      treeDrawCalls += 2;
+      ezTreeChunkCount++;
+      outerBiomeTriangles += list.length * (arch.woodTriangles + arch.foliageTriangles);
     }
-
-    barkInst.instanceMatrix.needsUpdate = true;
-    leafInst.instanceMatrix.needsUpdate = true;
-    if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
-    barkInst.computeBoundingBox();
-    barkInst.computeBoundingSphere();
-    leafInst.computeBoundingBox();
-    leafInst.computeBoundingSphere();
-    barkInst.frustumCulled = true;
-    leafInst.frustumCulled = true;
-
-    forestGroup.add(barkInst, leafInst);
-    treeDrawCalls += 2;
-
-    outerBiomeTriangles += list.length * (arch.woodTriangles + arch.foliageTriangles);
   }
 
   outerBiomeGroup.add(forestGroup);
+
+  // 1C. Pass 5.2 Golden Swaying Wheat Field on LEFT (-Z) side of West Approach + rustic border & hay bales
+  const wheatResult = buildWheatFieldAndFarmBorder(materials);
+  outerBiomeGroup.add(wheatResult.wheatGroup);
 
   // =========================================================================
   // 2. "FOREST OF GRASS" IN 64m × 64m FRUSTUM-CULLED CHUNKS (SOLID 3-TRI BLADES, ZERO alphaTest!)
@@ -731,10 +795,10 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
       z = getWestRoadZ(x) + side * distFromRoad;
     } else if (roll < 0.76) {
       // Dense green roadside verges hugging East Exit Road shoulders
-      x = EAST_ROAD_START_X + 3 + rand() * 520;
+      x = EAST_ROAD_START_X + 3 + rand() * 540;
       const side = rand() < 0.5 ? -1 : 1;
       const distFromRoad = 3.1 + Math.pow(rand(), 1.8) * 26.0;
-      z = side * distFromRoad;
+      z = getEastRoadZ(x) + side * distFromRoad;
     } else if (roll < 0.90) {
       // Lush West Gatehouse 25m Meadow Apron & Perimeter Verge around Fortress Walls
       const ang = rand() * Math.PI * 2;
@@ -757,8 +821,9 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
 
     const octDist = getOctagonApothemDist(x, z);
     if (octDist < TOWN_APOTHEM + 1.8) continue;
+    if (isInsideWestWheatField(x, z, -0.4)) continue;
     if (x < -158 && Math.abs(z - getWestRoadZ(x)) < 2.60) continue;
-    if (x > 158 && Math.abs(z) < 3.0) continue;
+    if (x > 158 && Math.abs(z - getEastRoadZ(x)) < 3.0) continue;
     if (distanceToPolylineXZ(x, z, SOUTH_TRAIL_POINTS).dist < 2.2) continue;
     if (Math.hypot(x - 10.5, z - 194.5) < 12.5) continue;
     if (Math.hypot(x - 24.0, z - 181.5) < 13.5) continue;
@@ -803,9 +868,9 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
       z = getWestRoadZ(x) + side * dist;
     } else if (roll < 0.72) {
       // Swaying patches framing East Exit road verges & clearings
-      x = EAST_ROAD_START_X + 12 + rand() * 440;
+      x = EAST_ROAD_START_X + 12 + rand() * 460;
       const side = rand() < 0.5 ? -1 : 1;
-      z = side * (4.8 + Math.pow(rand(), 1.35) * 28.0);
+      z = getEastRoadZ(x) + side * (4.8 + Math.pow(rand(), 1.35) * 28.0);
     } else if (roll < 0.86) {
       // South River Canyon rim & upper slopes
       x = -180 + rand() * 420;
@@ -821,9 +886,10 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
 
     const octDist = getOctagonApothemDist(x, z);
     if (octDist < TOWN_APOTHEM + 3.0) continue;
+    if (isInsideWestWheatField(x, z, -0.2)) continue;
     // Keep tall grass cleanly framing the roadbed without hiding the muddy wheel tracks
     if (x < -158 && Math.abs(z - getWestRoadZ(x)) < 3.75) continue;
-    if (x > 158 && Math.abs(z) < 4.2) continue;
+    if (x > 158 && Math.abs(z - getEastRoadZ(x)) < 4.2) continue;
     if (distanceToPolylineXZ(x, z, SOUTH_TRAIL_POINTS).dist < 2.8) continue;
     if (Math.hypot(x - 10.5, z - 194.5) < 13.0) continue;
     if (Math.hypot(x - 24.0, z - 181.5) < 14.5) continue;
@@ -864,7 +930,7 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
   const dynamicDistanceChunks: Array<{
     mesh: THREE.InstancedMesh;
     bounds: SpatialChunkBounds;
-  }> = [];
+  }> = [...wheatResult.dynamicDistanceChunks];
 
   const buildGrassLayerChunks = (
     placements: GrassPlacement[],
@@ -969,9 +1035,9 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     } else {
       // Sunlit East Exit verges & woodland hillside glades
       if (rand() < 0.5) {
-        x = EAST_ROAD_START_X + 12 + rand() * 320;
+        x = EAST_ROAD_START_X + 12 + rand() * 360;
         const side = rand() < 0.5 ? -1 : 1;
-        z = side * (4.0 + Math.pow(rand(), 1.5) * 24.0);
+        z = getEastRoadZ(x) + side * (4.0 + Math.pow(rand(), 1.5) * 24.0);
       } else {
         x = -460 + rand() * 270;
         z = -140 + rand() * 280;
@@ -980,8 +1046,9 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
 
     const octDist = getOctagonApothemDist(x, z);
     if (octDist < TOWN_APOTHEM + 2.2) continue;
+    if (isInsideWestWheatField(x, z, -1.2)) continue;
     if (x < -158 && Math.abs(z - getWestRoadZ(x)) < 2.90) continue;
-    if (x > 158 && Math.abs(z) < 3.5) continue;
+    if (x > 158 && Math.abs(z - getEastRoadZ(x)) < 3.5) continue;
     if (distanceToPolylineXZ(x, z, SOUTH_TRAIL_POINTS).dist < 2.6) continue;
     if (Math.hypot(x - 10.5, z - 194.5) < 13.0) continue;
     if (Math.hypot(x - 24.0, z - 181.5) < 14.5) continue;
@@ -1327,8 +1394,9 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     if (x > -(TOWN_APOTHEM + APRON_CLEAR_WIDTH) && x < -TOWN_APOTHEM && Math.abs(z) < 42) {
       continue;
     }
+    if (isInsideWestWheatField(x, z, 1.5)) continue;
     if (x < -155 && Math.abs(z - getWestRoadZ(x)) < 5.0) continue;
-    if (x > 155 && Math.abs(z) < 5.0) continue;
+    if (x > 155 && Math.abs(z - getEastRoadZ(x)) < 5.0) continue;
     if (Math.hypot(x - 24, z - 181.5) < 18) continue;
 
     const y = getGroundY(x, z);
@@ -1421,11 +1489,10 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     if (Math.hypot(x - 24.0, z - 181.5) < 16.0) continue;
 
     const y = getGroundY(x, z);
-    if (y > 46.0) continue;
+    if (y > 46.0 || y < RIVER_WATER_Y + 3.0) continue;
 
-    const isRiverRock = roll >= 0.72 && y < RIVER_WATER_Y + 1.0;
-    const s = isRiverRock ? 1.5 + rand() * 2.4 : 0.85 + Math.pow(rand(), 1.4) * 2.7;
-    const finalY = isRiverRock ? RIVER_WATER_Y - s * 0.25 : y - s * 0.28;
+    const s = 0.85 + Math.pow(rand(), 1.4) * 2.7;
+    const finalY = y - s * 0.28;
 
     boulderPlacements.push({
       x,
@@ -1471,12 +1538,20 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     boulderPlacements.length * Math.floor(boulderGeo.attributes.position.count / 3);
 
   const stats: OuterBiomeStats = {
-    oakCount: placementsBySpecies.oak.length,
-    beechCount: placementsBySpecies.beech.length,
-    pineCount: placementsBySpecies.pine.length,
-    roadsideCount: placementsBySpecies.roadside.length,
+    oakCount: speciesCounts.oak,
+    ashCount: speciesCounts.ash,
+    beechCount: speciesCounts.ash,
+    pineCount: speciesCounts.pine,
+    aspenCount: speciesCounts.aspen,
+    roadsideCount: speciesCounts.roadside_oak,
     treeCount: allTreeSamples.length,
     treeDrawCalls,
+    ezTreeChunkCount,
+    wheatCount: wheatResult.stats.wheatCount,
+    westWheatCount: wheatResult.stats.westWheatCount,
+    eastWheatCount: wheatResult.stats.eastWheatCount,
+    wheatChunkCount: wheatResult.stats.wheatChunkCount,
+    wheatHayBaleCount: wheatResult.stats.hayBaleCount,
     meadowGrassCount: meadowPlacements.length,
     tallGrassCount: tallPlacements.length,
     wildflowerCount: wildflowerPlacements.length,
@@ -1491,7 +1566,12 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     boulderCount: boulderPlacements.length,
     grassChunkCount: meadowChunkCount + tallChunkCount,
     wildflowerChunkCount: wfChunks.size,
-    totalSpatialChunks: meadowChunkCount + tallChunkCount + wfChunks.size,
+    totalSpatialChunks:
+      meadowChunkCount +
+      tallChunkCount +
+      wfChunks.size +
+      wheatResult.stats.wheatChunkCount +
+      ezTreeChunkCount,
     outerBiomeTriangles,
     treeSamples: allTreeSamples,
   };
@@ -1531,6 +1611,14 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     for (let i = 0; i < dynamicDistanceChunks.length; i++) {
       const c = dynamicDistanceChunks[i];
       c.mesh.visible = isGrassChunkVisible(camX, camZ, c.bounds);
+    }
+
+    // Dynamic 90m shadow-casting guard on every 64m × 64m EZ-Tree forest chunk!
+    for (let i = 0; i < dynamicTreeShadowChunks.length; i++) {
+      const tc = dynamicTreeShadowChunks[i];
+      const cast = shouldTreeChunkCastShadow(camX, camZ, tc.bounds);
+      tc.barkMesh.castShadow = cast;
+      tc.leafMesh.castShadow = cast;
     }
   };
 
