@@ -40,10 +40,12 @@ import {
   type PotteryCartState,
   type RenderMode,
   type ShutterState,
+  type TeacupRippleMode,
   type TeleportBookmark,
   type TextureSourceMode,
   type TimeOfDayPreset,
 } from '../types/world';
+import type { MergeDummyAuditReport } from '../engine/mergeDummyAudit';
 
 type DockTab = 'navigate' | 'lookdev' | 'inspect';
 
@@ -110,14 +112,37 @@ interface ControlDockProps {
   ) => void;
   onResetLocalPbrSlot: (slotId: LocalPbrSlotId) => void;
   onResetLocalHdri: () => void;
+  // Loop-20 Horror Trigger Preview Controls
+  heroSpikeBent: boolean;
+  onTriggerHeroSpikeBend: () => void;
+  onResetHeroSpikeBend: () => void;
+  room101LatchCracked: boolean;
+  onCrackRoom101Latch: () => void;
+  onResetRoom101Latch: () => void;
+  teacupRippleMode: TeacupRippleMode;
+  onTeacupRippleModeChange: (mode: TeacupRippleMode) => void;
+  gearPinShattered: boolean;
+  onShatterGearPin: () => void;
+  onResetGearPin: () => void;
+  eastGateSlammed: boolean;
+  onTriggerEastGateSlam: () => void;
+  onResetEastGate: () => void;
+  redEyeMix: number;
+  onRedEyeMixChange: (mix01: number) => void;
+  // v3 Pre-Merge 8-Scenario Merge Dummy Audit & Visual Preview
+  mergeDummyPreview: boolean;
+  onToggleMergeDummyPreview: () => void;
+  mergeDummyReport: MergeDummyAuditReport | null;
+  onRunMergeDummyAudit: () => void;
 }
 
 const TIME_PRESETS: Array<{ id: TimeOfDayPreset; label: string }> = [
-  { id: 'sunlit', label: 'Sunlit' },
-  { id: 'overcast', label: 'Overcast' },
-  { id: 'dusk', label: 'Dusk' },
-  { id: 'night', label: 'Night' },
   { id: 'sunset', label: 'Sunset' },
+  { id: 'night_1', label: 'Night 1' },
+  { id: 'day', label: 'Day' },
+  { id: 'full_moon', label: 'Full Moon' },
+  { id: 'red_eye', label: 'Red Eye' },
+  { id: 'dawn', label: 'Dawn' },
 ];
 
 const EXPORT_ZONES: Array<{ id: ExportZone; label: string }> = [
@@ -189,6 +214,26 @@ export function ControlDock({
   onUpdateLocalPbrParams,
   onResetLocalPbrSlot,
   onResetLocalHdri,
+  heroSpikeBent,
+  onTriggerHeroSpikeBend,
+  onResetHeroSpikeBend,
+  room101LatchCracked,
+  onCrackRoom101Latch,
+  onResetRoom101Latch,
+  teacupRippleMode,
+  onTeacupRippleModeChange,
+  gearPinShattered,
+  onShatterGearPin,
+  onResetGearPin,
+  eastGateSlammed,
+  onTriggerEastGateSlam,
+  onResetEastGate,
+  redEyeMix,
+  onRedEyeMixChange,
+  mergeDummyPreview,
+  onToggleMergeDummyPreview,
+  mergeDummyReport,
+  onRunMergeDummyAudit,
 }: ControlDockProps) {
   const [activeTab, setActiveTab] = useState<DockTab>('navigate');
   const [pbrDrawerOpen, setPbrDrawerOpen] = useState(false);
@@ -753,6 +798,99 @@ export function ControlDock({
                 </div>
               </div>
 
+              {/* Row 3b: Loop-20 Horror Trigger Preview Controls (wired to live engine & window API hooks) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-[#131820]/90 px-3 py-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-300/80 whitespace-nowrap">
+                  Loop-20 Triggers
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={eastGateSlammed ? onResetEastGate : onTriggerEastGateSlam}
+                    className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      eastGateSlammed
+                        ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                        : 'border-white/12 bg-[#161b22] text-slate-200 hover:border-[#e5a042]/50'
+                    }`}
+                  >
+                    {eastGateSlammed ? 'Reset East Gate' : 'Slam East Gate'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={gearPinShattered ? onResetGearPin : onShatterGearPin}
+                    className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      gearPinShattered
+                        ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                        : 'border-white/12 bg-[#161b22] text-slate-200 hover:border-[#e5a042]/50'
+                    }`}
+                  >
+                    {gearPinShattered ? 'Reset Gear-Pin' : 'Shatter Gear-Pin'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={heroSpikeBent ? onResetHeroSpikeBend : onTriggerHeroSpikeBend}
+                    className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      heroSpikeBent
+                        ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                        : 'border-white/12 bg-[#161b22] text-slate-200 hover:border-[#e5a042]/50'
+                    }`}
+                  >
+                    {heroSpikeBent ? 'Reset East Spike' : 'Bend East Spike'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={room101LatchCracked ? onResetRoom101Latch : onCrackRoom101Latch}
+                    className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      room101LatchCracked
+                        ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                        : 'border-white/12 bg-[#161b22] text-slate-200 hover:border-[#e5a042]/50'
+                    }`}
+                  >
+                    {room101LatchCracked ? 'Reset R101 Latch' : 'Crack R101 Latch'}
+                  </button>
+
+                  <div className="flex items-center gap-1 rounded-lg bg-[#161b22] p-0.5">
+                    <span className="px-1.5 text-[11px] text-slate-400 whitespace-nowrap">
+                      Teacup
+                    </span>
+                    {(['normal', 'stutter', 'stop'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => onTeacupRippleModeChange(m)}
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-medium capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          teacupRippleMode === m
+                            ? 'bg-[#e5a042] text-[#0e1116]'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+
+                  {timeOfDay === 'red_eye' && (
+                    <label className="flex items-center gap-1.5 text-xs text-rose-200">
+                      <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                        uRedEyeMix
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={redEyeMix}
+                        onChange={(e) => onRedEyeMixChange(Number(e.target.value))}
+                        className="studio-slider w-16"
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+
               {/* Collapsible Materials / PBR Drawer: [Procedural | Poly Haven 1K] + 8 Local Drop Slots + CC0 Links */}
               {pbrDrawerOpen && (
                 <div className="space-y-2.5 rounded-lg border border-white/10 bg-[#131820] p-3">
@@ -1027,7 +1165,7 @@ export function ControlDock({
               {/* Quiet Look-Dev Pipeline Description */}
               <div className="w-full text-[11px] text-slate-500">
                 <span>
-                  Pass 5.2 Final Realism · 5-Species EZ-Tree 64m Chunks · Golden West Wheat · East Gatehouse &amp; Sunset Valley · Floor 1 Room 101 · Clean Blender .glb Lock
+                  Loop-20 Final Freeze · 4 Locked Presets · Inward -15° Prison Spikes · Black-Silt River &amp; Grate · 20 Mob Anchors · East Gate Counterweight Slam
                 </span>
                 {isSoftwareGl && (
                   <span> · Software WebGL active (direct pipeline paced for stability)</span>
@@ -1066,6 +1204,30 @@ export function ControlDock({
                   >
                     <Box className="h-3.5 w-3.5" />
                     <span>Debug Bounds</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleMergeDummyPreview}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      mergeDummyPreview
+                        ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/10 bg-[#161b22] text-slate-300 hover:text-white'
+                    }`}
+                    title="Spawn Episode-01 visual dummies inside actorsGroup & run 8-scenario v3 pass/fail audit"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" />
+                    <span>Test Merge Dummy</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onRunMergeDummyAudit}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#161b22] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#e5a042]/50 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                    title="Run 8-scenario v3 Pre-Merge PASS/FAIL contract audit"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>8-Check</span>
                   </button>
                 </div>
 
@@ -1180,6 +1342,48 @@ export function ControlDock({
                       </span>
                     </div>
                   )}
+                </div>
+              )}
+
+              {mergeDummyReport && (
+                <div className="space-y-1.5 border-t border-white/8 pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span
+                      className={`inline-flex items-center gap-1.5 font-medium ${
+                        mergeDummyReport.passed ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {mergeDummyReport.passed ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>
+                        v3 Merge Dummy Audit: {mergeDummyReport.passCount}/{mergeDummyReport.totalCount} PASS
+                      </span>
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                      ep01-v1 · {mergeDummyReport.durationMs}ms (console.table logged)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+                    {mergeDummyReport.scenarios.map((sc) => (
+                      <div
+                        key={sc.id}
+                        title={sc.detail}
+                        className={`rounded border px-2 py-1 text-[10px] leading-tight ${
+                          sc.status === 'PASS'
+                            ? 'border-emerald-500/25 bg-emerald-500/8 text-emerald-200'
+                            : 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                        }`}
+                      >
+                        <span className="font-mono font-semibold">
+                          #{sc.id} {sc.status}
+                        </span>{' '}
+                        <span className="text-slate-300">{sc.metric}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 

@@ -180,11 +180,14 @@ export function getWestRoadSlope(x: number): number {
  */
 export function getCanyonCenterZ(x: number): number {
   // Natural meandering gorge centerline with multi-octave lateral crag jitter (stops straight-trench look)
+  // Curves gracefully southward beyond x > 200m so the distant river bends behind overlapping canyon bluffs
+  const eastBend = x > 200 ? Math.pow((x - 200) * 0.0052, 1.85) * 145.0 : 0;
   const macroCurve =
     218.0 -
     18.0 * Math.tanh((x - 10) / 170) +
     15.0 * Math.sin(x * 0.0068) +
-    (x < -110 ? Math.pow((-110 - x) * 0.065, 1.6) * 8.5 : 0);
+    (x < -110 ? Math.pow((-110 - x) * 0.065, 1.6) * 8.5 : 0) +
+    eastBend;
   // Subtle lateral bend jitter damped softly near the Hero Horn Rig (x ≈ +22) for predictable anchoring
   const rigCalm = 1.0 - 0.55 * Math.exp(-Math.pow((x - 22) / 28, 2));
   const lateralJitter =
@@ -202,20 +205,15 @@ export function getCanyonHalfWidth(x: number): number {
 }
 
 /**
- * South Cliff Trail centerline: branches off West Approach Road at x = -205m
- * and follows a 2.8m bench southward along the SW fortress perimeter to the South Canyon overlook.
+ * South Cliff Horn footpath centerline: clean natural rocky bench hugging ONLY
+ * the South Wall rim & canyon overlook (NO side-road branching off West Approach Road).
  */
 export const SOUTH_TRAIL_POINTS: ReadonlyArray<[number, number]> = [
-  [-205, getWestRoadZ(-205)],
-  [-198, 28],
-  [-192, 68],
-  [-176, 108],
-  [-142, 146],
-  [-102, 174],
-  [-58, 175],
-  [-10, 171],
-  [36, 169],
-  [68, 169],
+  [-42, 169.5],
+  [-18, 170.4],
+  [0, 170.5],
+  [24, 170.2],
+  [58, 169.0],
 ];
 
 export function distanceToPolylineXZ(
@@ -405,7 +403,7 @@ export function getGroundY(x: number, z: number): number {
   }
 
   // 6. Naturalized South River Canyon Gorge (jagged lateral rims + stepped limestone cliff strata to -45m river)
-  if (z > 138 && x > -360 && x < 740) {
+  if (z > 138 && x > -450 && x < 740) {
     const canyonZ = getCanyonCenterZ(x);
     const halfW = getCanyonHalfWidth(x);
     const sideSign = z >= canyonZ ? 1 : -1;
@@ -417,10 +415,13 @@ export function getGroundY(x: number, z: number): number {
 
     // Ensure the fortress South Wall outer foundation (octDist <= 166.5) stays solid above the cliff
     const wallShield = smoothstep(165.5, 171.2, octDist);
+    // Smooth longitudinal end tapers so neither far end terminates in a vertical shear wall
+    const canyonXFade =
+      smoothstep(-445, -320, x) * (1.0 - smoothstep(560, 725, x));
 
     // Steep irregular limestone cliff drop with natural horizontal strata benches
     const rawDrop = 1.0 - smoothstep(halfW - 18.0, halfW + 7.5, distFromRiver);
-    const canyonMask = rawDrop * wallShield;
+    const canyonMask = rawDrop * wallShield * canyonXFade;
     if (canyonMask > 0.001) {
       // Quantize drop with smooth blended limestone strata shelves (5 distinct geological ledges!)
       const strataCount = 5.0;
@@ -439,13 +440,13 @@ export function getGroundY(x: number, z: number): number {
     }
   }
 
-  // 7. South Cliff Trail 2.8m rocky bench connecting West Approach (x=-205) to South Canyon rim
-  if (x > -220 && x < 90 && z > -25 && z < 195) {
+  // 7. South Cliff Horn natural rocky bench strictly along the South Wall rim (zero SW meadow scar)
+  if (x > -52 && x < 72 && z > 158 && z < 182) {
     const { dist } = distanceToPolylineXZ(x, z, SOUTH_TRAIL_POINTS);
     if (dist < 4.5 && octDist > TOWN_APOTHEM + 2.0) {
-      const trailBlend = 1.0 - smoothstep(1.4, 4.2, dist);
-      // Keep trail gently benched near y = 0.0 to -0.3m on cliff edge
-      const targetBenchY = Math.max(-0.5, Math.min(1.5, y * 0.35));
+      const trailBlend = 1.0 - smoothstep(1.6, 4.4, dist);
+      // Keep the South Cliff overlook ledge gently benched near y = 0.0 to -0.3m
+      const targetBenchY = Math.max(-0.45, Math.min(1.2, y * 0.35));
       y = y * (1.0 - trailBlend) + targetBenchY * trailBlend;
     }
   }

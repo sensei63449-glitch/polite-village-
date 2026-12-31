@@ -30,6 +30,8 @@ export interface WorldMaterialBank {
   approachRoad: THREE.MeshStandardMaterial;
   exitRoad: THREE.MeshStandardMaterial;
   rustedIron: THREE.MeshStandardMaterial;
+  wroughtIronOverhang: THREE.MeshStandardMaterial;
+  blackSiltPaddles: THREE.MeshStandardMaterial;
   weatheredTimber: THREE.MeshStandardMaterial;
   limestoneCliff: THREE.MeshStandardMaterial;
   riverWater: THREE.MeshStandardMaterial;
@@ -1508,7 +1510,7 @@ export function createWorldMaterialBank(
   updateWetSurfaceMaps(exitSurf, initialWetness * 0.65);
 
   const terrain = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#68bc36'),
+    color: new THREE.Color('#66a844'),
     vertexColors: true,
     map: terrainMaps.map,
     roughnessMap: terrainMaps.roughnessMap,
@@ -1698,13 +1700,13 @@ export function createWorldMaterialBank(
    */
   const attachMacroWeatheringShader = (
     mat: THREE.MeshStandardMaterial,
-    mode: 'cobble' | 'dirt_road' | 'wall_stone' | 'facade' | 'roof' | 'timber',
+    mode: 'cobble' | 'dirt_road' | 'wall_stone' | 'canyon_rock' | 'facade' | 'roof' | 'timber',
     strength = 1.0,
     useRoadProfileAttr = false,
   ) => {
     const isRoadMode = mode === 'cobble' || mode === 'dirt_road';
     mat.customProgramCacheKey = () =>
-      `macro_weather_${mode}_${strength.toFixed(2)}_${useRoadProfileAttr ? 'rp' : 'std'}_v2`;
+      `macro_weather_${mode}_${strength.toFixed(2)}_${useRoadProfileAttr ? 'rp' : 'std'}_v3`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWetness = sharedEnvUniforms.uWetness;
       if (isRoadMode) {
@@ -1956,9 +1958,9 @@ export function createWorldMaterialBank(
         `;
         roughSnippet = `
           float dryClodRough = clamp(0.95 - smoothstep(0.45, 0.85, clodH) * 0.08 + (microGrit - 0.5) * 0.08, 0.82, 0.99);
-          float dampMudRough = mix(dryClodRough, 0.48, clamp(uWetness * 0.45 * (1.0 - smoothstep(0.38, 0.68, mudH)), 0.0, 0.55));
-          float slickShoreRough = mix(dampMudRough, 0.17, rwShore * 0.92);
-          roughnessFactor = clamp(mix(slickShoreRough, 0.05, rwWater), 0.05, 0.99);
+          float dampMudRough = mix(dryClodRough, 0.52, clamp(uWetness * 0.45 * (1.0 - smoothstep(0.38, 0.68, mudH)), 0.0, 0.55));
+          float slickShoreRough = mix(dampMudRough, 0.34, rwShore * 0.92);
+          roughnessFactor = clamp(mix(slickShoreRough, 0.30, rwWater), 0.30, 0.99);
         `;
         normalSnippet = `
           // Strong chunky analytical world-space gradient normals for churned mud clods & wheel gouges,
@@ -2008,10 +2010,10 @@ export function createWorldMaterialBank(
           vec2 wallUV = vec2(vMacroWorldPos.x + vMacroWorldPos.z, vMacroWorldPos.y);
           float mBlotch = mwFbm2(wallUV * 0.11);
           float mStreaks = mwNoise2(vec2((vMacroWorldPos.x - vMacroWorldPos.z) * 0.55, vMacroWorldPos.y * 0.14));
-          // Bottom-0.6m street-facing foundation grime & splashback + rising damp/moss (y = 0..2.4m)
-          float streetGrime06 = (1.0 - smoothstep(0.0, 0.62, vMacroWorldPos.y)) * (0.28 + uWetness * 0.14);
+          // Strong bottom-0.6m damp grime & mud splashback + rising moss (y = 0..2.4m)
+          float streetGrime06 = (1.0 - smoothstep(-0.05, 0.65, vMacroWorldPos.y)) * (0.42 + uWetness * 0.16);
           float baseDamp = 1.0 - smoothstep(-0.2, 2.35, vMacroWorldPos.y);
-          float baseMoss = baseDamp * smoothstep(0.32, 0.75, mwFbm2(vMacroWorldPos.xz * 0.28 + vec2(0.0, vMacroWorldPos.y * 0.4)));
+          float baseMoss = baseDamp * smoothstep(0.30, 0.72, mwFbm2(vMacroWorldPos.xz * 0.28 + vec2(0.0, vMacroWorldPos.y * 0.4)));
           // Vertical dark rust & rainwater runoff streaks underneath the 45-deg inward iron spikes (y = 21.5m..29.6m)
           float spikeZone = smoothstep(21.2, 25.4, vMacroWorldPos.y) * (1.0 - smoothstep(29.3, 30.2, vMacroWorldPos.y));
           float rustStreakN = mwNoise2(vec2((vMacroWorldPos.x - vMacroWorldPos.z) * 1.15, vMacroWorldPos.y * 0.095));
@@ -2021,15 +2023,47 @@ export function createWorldMaterialBank(
           float stain = smoothstep(0.42, 0.82, mBlotch * 0.65 + mStreaks * 0.35);
           vec3 weathered = diffuseColor.rgb * (0.82 + mBlotch * 0.28);
           weathered *= (1.0 - baseDamp * (0.20 + uWetness * 0.10) - streetGrime06);
-          weathered = mix(weathered, vec3(0.20, 0.25, 0.16), clamp(baseMoss * 0.48, 0.0, 0.40));
+          weathered = mix(weathered, vec3(0.16, 0.21, 0.13), clamp(baseMoss * 0.52, 0.0, 0.44));
           weathered = mix(weathered, weathered * vec3(0.48, 0.36, 0.28), clamp(spikeRust * 0.56, 0.0, 0.50));
           weathered *= (1.0 - stain * 0.16);
-          diffuseColor.rgb = mix(diffuseColor.rgb, weathered, 0.88 * ${strength.toFixed(2)});
+          diffuseColor.rgb = mix(diffuseColor.rgb, weathered, 0.90 * ${strength.toFixed(2)});
         `;
         roughSnippet = `
           float rWall = mwFbm2(vec2(vMacroWorldPos.x + vMacroWorldPos.z, vMacroWorldPos.y) * 0.14);
-          float rBaseWet = (1.0 - smoothstep(0.0, 1.8, vMacroWorldPos.y)) * uWetness * 0.22;
+          float rBaseWet = (1.0 - smoothstep(0.0, 1.8, vMacroWorldPos.y)) * (0.14 + uWetness * 0.22);
           roughnessFactor = clamp(roughnessFactor + (rWall - 0.5) * 0.18 - rBaseWet, 0.24, 0.96);
+        `;
+      } else if (mode === 'canyon_rock') {
+        colorSnippet = `
+          // Stratified canyon limestone + mossy upper facets + thick viscous black river-silt coating (#090A0C, roughness 0.15)
+          vec2 rockUV = vec2(vMacroWorldPos.x * 0.12 + vMacroWorldPos.z * 0.09, vMacroWorldPos.y * 0.32);
+          float rStrata = mwFbm2(rockUV);
+          float rCrag = mwNoise2(vec2(vMacroWorldPos.x - vMacroWorldPos.z, vMacroWorldPos.y * 1.4) * 0.22);
+          float hAboveRiver = vMacroWorldPos.y - (-30.0);
+          float splashJitter = (mwNoise2(vMacroWorldPos.xz * 0.45) - 0.5) * 0.55;
+          float siltCoat = 1.0 - smoothstep(0.0, 2.35 + splashJitter, hAboveRiver);
+          float dampZone = 1.0 - smoothstep(1.8, 5.2, hAboveRiver);
+          // Rich moss clinging subtly to upward-facing limestone ledges & boulder crowns above silt zone
+          float mossNoise = mwFbm2(vMacroWorldPos.xz * 0.19 + vec2(3.7, -5.2));
+          float topMoss = smoothstep(0.54, 0.86, vMacroWorldNorm.y)
+                        * smoothstep(0.40, 0.76, mossNoise)
+                        * smoothstep(1.6, 3.8, hAboveRiver);
+          vec3 rockCol = diffuseColor.rgb * (0.66 + rStrata * 0.34) * (0.82 + rCrag * 0.24);
+          rockCol = mix(rockCol, vec3(0.062, 0.098, 0.040), clamp(topMoss * 0.52, 0.0, 0.48));
+          // Permanent thick viscous black river-silt (#090A0C linear ~ vec3(0.0028, 0.0031, 0.0037)) coating lower gorge mud & rock
+          rockCol *= (1.0 - dampZone * 0.28);
+          vec3 blackSiltLinear = vec3(0.0028, 0.0031, 0.0037);
+          rockCol = mix(rockCol, blackSiltLinear, clamp(siltCoat * 0.96, 0.0, 0.96));
+          diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, 0.94 * ${strength.toFixed(2)});
+        `;
+        roughSnippet = `
+          float hAboveRiverR = vMacroWorldPos.y - (-30.0);
+          float splashJitterR = (mwNoise2(vMacroWorldPos.xz * 0.45) - 0.5) * 0.52;
+          float siltCoatR = 1.0 - smoothstep(0.0, 2.35 + splashJitterR, hAboveRiverR);
+          float rRockVar = mwFbm2(vMacroWorldPos.xz * 0.18);
+          float siltTargetRough = 0.15 + rRockVar * 0.04; // Viscous oily black silt roughness ~0.15
+          float dryRough = clamp(roughnessFactor + (rRockVar - 0.5) * 0.14, 0.70, 0.96);
+          roughnessFactor = mix(dryRough, siltTargetRough, clamp(siltCoatR, 0.0, 1.0));
         `;
       } else if (mode === 'facade') {
         colorSnippet = `
@@ -2123,13 +2157,12 @@ export function createWorldMaterialBank(
   attachMacroWeatheringShader(courtyardCobble, 'cobble', 0.95, false);
   attachMacroWeatheringShader(approachRoad, 'dirt_road', 0.98, true);
   attachMacroWeatheringShader(exitRoad, 'dirt_road', 0.95, true);
-  attachMacroWeatheringShader(limestoneCliff, 'wall_stone', 0.92);
+  attachMacroWeatheringShader(limestoneCliff, 'canyon_rock', 0.96);
   attachMacroWeatheringShader(weatheredTimber, 'timber', 0.85);
 
-  // Pass 5 World-Space Macro Highland Meadow + Realistic Alpine Snow-Capped Mountain Peaks Shader
-  // (Altitude >= ~115m + Slope-Angle Dark Slate Cliff Breakup + Glacial-Blue Crevice Shadows + Sunlit/Sunset Alpenglow)
+  // Pass 5 World-Space Macro Highland Meadow + Steep Canyon Stratified Cliff Rock + Realistic Alpine Snow Peaks Shader
   terrain.userData.hasAlpineSnowShader = true;
-  terrain.customProgramCacheKey = () => 'highland_meadow_snow_v3';
+  terrain.customProgramCacheKey = () => 'highland_meadow_snow_v4';
   terrain.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = sharedEnvUniforms.uSunDir;
     shader.uniforms.uSunColor = sharedEnvUniforms.uSunColor;
@@ -2184,15 +2217,39 @@ export function createWorldMaterialBank(
         '#include <color_fragment>',
         `#include <color_fragment>
         vec3 terrN = normalize(vMacroTerrNorm);
-        // 1. Lush emerald highland meadows on gentle valley slopes below timberline
-        float grassMask = smoothstep(0.68, 0.90, terrN.y) * smoothstep(-8.0, 0.5, vMacroTerrPos.y) * (1.0 - smoothstep(82.0, 128.0, vMacroTerrPos.y));
+        // 1. Muted natural highland meadow on gentle valley slopes (< 35 deg, terrN.y > 0.82)
+        float grassMask = smoothstep(0.76, 0.92, terrN.y) * smoothstep(-3.0, 1.2, vMacroTerrPos.y) * (1.0 - smoothstep(82.0, 128.0, vMacroTerrPos.y));
         float macroSwirl = mtNoise(vMacroTerrPos.xz * 0.014) * 0.65 + mtNoise(vMacroTerrPos.xz * 0.042 + vec2(7.3, -4.1)) * 0.35;
         float ridgeGlow = smoothstep(3.0, 26.0, vMacroTerrPos.y) * smoothstep(0.42, 0.78, macroSwirl);
         float forestShade = smoothstep(-178.0, -235.0, vMacroTerrPos.x) * smoothstep(0.35, 0.75, mtNoise(vMacroTerrPos.xz * 0.055 + vec2(-3.2, 8.9)));
-        vec3 deepMoss = mix(vec3(0.032, 0.145, 0.022), vec3(0.095, 0.245, 0.030), clamp(macroSwirl * 0.7 + ridgeGlow * 0.5, 0.0, 1.0));
-        vec3 enriched = mix(diffuseColor.rgb * vec3(0.95, 1.32, 0.72), deepMoss, 0.34);
+        vec3 deepMoss = mix(vec3(0.036, 0.112, 0.026), vec3(0.088, 0.172, 0.036), clamp(macroSwirl * 0.7 + ridgeGlow * 0.5, 0.0, 1.0));
+        vec3 enriched = mix(diffuseColor.rgb * vec3(0.88, 1.12, 0.74), deepMoss, 0.42);
         enriched *= mix(1.0, 0.68, forestShade * 0.52);
         diffuseColor.rgb = mix(diffuseColor.rgb, enriched, grassMask * 0.88);
+
+        // 1b. Steep canyon & gorge slopes (> 35 deg, terrN.y < 0.82) -> dark stratified wet cliff rock + talus scree
+        float steepCliffMask = smoothstep(0.85, 0.62, terrN.y) * (1.0 - smoothstep(45.0, 82.0, vMacroTerrPos.y));
+        float canyonSubMask = smoothstep(1.8, -5.5, vMacroTerrPos.y) * smoothstep(132.0, 165.0, vMacroTerrPos.z);
+        float cliffRockBlend = clamp(max(steepCliffMask, canyonSubMask * smoothstep(0.94, 0.72, terrN.y)), 0.0, 0.98);
+        if (cliffRockBlend > 0.01) {
+          float strataWarp = mtFbm3(vec2(vMacroTerrPos.x * 0.032, vMacroTerrPos.z * 0.032)) * 3.8;
+          float strataLayers = sin((vMacroTerrPos.y + strataWarp) * 0.85) * 0.5 + 0.5;
+          float strataFine = mtFbm3(vec2(vMacroTerrPos.x * 0.085 + vMacroTerrPos.z * 0.055, vMacroTerrPos.y * 0.42));
+          float vertCracks = 1.0 - abs(mtNoise(vec2(vMacroTerrPos.x * 0.24 - vMacroTerrPos.z * 0.18, vMacroTerrPos.y * 0.07)) * 2.0 - 1.0);
+          float crackShadow = smoothstep(0.68, 0.96, vertCracks);
+          float talusGrain = mtNoise(vMacroTerrPos.xz * 0.52 + vec2(vMacroTerrPos.y * 0.36, -3.1));
+          float canyonMoss = smoothstep(0.48, 0.82, terrN.y) * smoothstep(0.46, 0.78, mtFbm3(vMacroTerrPos.xz * 0.095)) * smoothstep(-27.0, -7.0, vMacroTerrPos.y);
+          vec3 darkSlateBase = vec3(0.022, 0.027, 0.032);
+          vec3 weatheredLedge = vec3(0.088, 0.086, 0.078);
+          float rockTone = clamp(strataLayers * 0.38 + strataFine * 0.44 + talusGrain * 0.18, 0.0, 1.0);
+          vec3 darkStrata = mix(darkSlateBase, weatheredLedge, rockTone);
+          darkStrata *= (1.0 - crackShadow * 0.46);
+          darkStrata = mix(darkStrata, vec3(0.044, 0.076, 0.032), canyonMoss * 0.52);
+          // Thick viscous black river-silt coating (#090A0C, roughness 0.15) along South canyon riverbanks & cliff mud
+          float bankWet = 1.0 - smoothstep(-30.0, -27.4, vMacroTerrPos.y);
+          darkStrata = mix(darkStrata, vec3(0.0028, 0.0031, 0.0037), bankWet * 0.96);
+          diffuseColor.rgb = mix(diffuseColor.rgb, darkStrata, cliffRockBlend);
+        }
 
         // 2. Pass 5 High-Alpine Snow-Capped Mountain Peaks (world Y >= ~115m + jagged ridged slate cliff breakup, zero horizontal banding)
         vec2 alpineWarp = vec2(
@@ -2239,30 +2296,32 @@ export function createWorldMaterialBank(
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float grassRoughMask = smoothstep(0.65, 0.88, vMacroTerrNorm.y) * smoothstep(-8.0, 0.5, vMacroTerrPos.y);
+        float grassRoughMask = smoothstep(0.75, 0.92, vMacroTerrNorm.y) * smoothstep(-3.0, 1.2, vMacroTerrPos.y);
         float snowRoughZone = smoothstep(${(ALPINE_SNOWLINE_Y - 6.0).toFixed(1)}, ${(ALPINE_SNOWLINE_Y + 40.0).toFixed(1)}, vMacroTerrPos.y) * smoothstep(0.52, 0.78, vMacroTerrNorm.y);
+        float bankWetRough = (1.0 - smoothstep(-30.0, -28.3, vMacroTerrPos.y)) * smoothstep(130.0, 162.0, vMacroTerrPos.z);
         roughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.92), grassRoughMask);
-        roughnessFactor = mix(roughnessFactor, 0.76, snowRoughZone);`,
+        roughnessFactor = mix(roughnessFactor, 0.76, snowRoughZone);
+        roughnessFactor = mix(roughnessFactor, 0.15, bankWetRough);`,
       );
   };
 
-  // Pass 5 High-Velocity Realistic South Canyon River Water (y = -30.0m, 1 draw call, zero planar reflection passes!)
-  // - Dual-layer fast-scrolling animated normal maps driving rapid visible downstream current
-  // - Glacial blue-teal shallow-to-deep absorption + sharp Fresnel sky/mountain/HDRI reflections + sunlit wave sparkles
-  // - Animated whitewater foam ribbons, swirling V-wakes hugging all 16 river boulders & intense 16m waterwheel plunge churn
+  // Loop-20 Permanent Viscous Black River-Silt Canyon Rapids (y = -30.0m, #090A0C, roughness 0.15)
+  // Permanent thick black river-silt across ALL 4 lighting presets — glossy oily silt sheen,
+  // dual-layer scrolling current normals, dark charcoal-silt wakes & waterwheel churn.
   riverMaps.normalMap2.repeat.set(34, 7.5);
   const riverWater = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#ffffff'),
+    color: new THREE.Color('#090A0C'),
     map: riverMaps.map,
     roughnessMap: riverMaps.roughnessMap,
     normalMap: riverMaps.normalMap,
-    normalScale: new THREE.Vector2(1.55, 1.55),
-    roughness: 0.12,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughness: 0.15,
     metalness: 0.08,
-    envMapIntensity: 1.35,
+    envMapIntensity: 0.62,
   });
   riverWater.userData.isPass5RiverShader = true;
-  riverWater.customProgramCacheKey = () => 'pass5_glacial_rapids_v2';
+  riverWater.userData.isBlackSiltRiver = true;
+  riverWater.customProgramCacheKey = () => 'pass5_black_silt_river_v5';
   riverWater.onBeforeCompile = (shader) => {
     shader.uniforms.uRiverPhase = sharedEnvUniforms.uRiverPhase;
     shader.uniforms.uRiverFlowSpeed = sharedEnvUniforms.uRiverFlowSpeed;
@@ -2286,11 +2345,12 @@ export function createWorldMaterialBank(
         `#include <begin_vertex>
         vRiverUv = uv;
         vec4 rWPos = modelMatrix * vec4(transformed, 1.0);
-        // Fast downstream wave swell + turbulent chop around the 16m waterwheel plunge pool
-        float wheelDistV = length(rWPos.xz - vec2(10.5, 194.5));
-        float wheelChop = (1.0 - smoothstep(4.0, 18.0, wheelDistV)) * 0.22;
-        float swell = sin(rWPos.x * 0.22 - uRiverPhase * 4.4 + rWPos.z * 0.16) * (0.16 + wheelChop)
-                    + cos(rWPos.x * 0.41 - uRiverPhase * 6.2 - rWPos.z * 0.31) * (0.09 + wheelChop * 0.5);
+        // Heavy viscous downstream swell + churn behind the 16m black-silt waterwheel
+        float wheelDownX = clamp((rWPos.x - 6.0) / 36.0, 0.0, 1.0);
+        float wheelWakeV = smoothstep(5.0, 12.0, rWPos.x) * (1.0 - smoothstep(12.0, 42.0, rWPos.x))
+                         * (1.0 - smoothstep(2.5, 8.5, abs(rWPos.z - 194.5)));
+        float swell = sin(rWPos.x * 0.22 - uRiverPhase * 3.8 + rWPos.z * 0.16) * (0.12 + wheelWakeV * 0.18)
+                    + cos(rWPos.x * 0.40 - uRiverPhase * 5.2 - rWPos.z * 0.26) * (0.07 + wheelWakeV * (0.10 - wheelDownX * 0.05));
         transformed.y += swell;
         vRiverWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       );
@@ -2322,105 +2382,131 @@ export function createWorldMaterialBank(
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        // Dual-layer fast-scrolling animated normal perturbation for rapid rushing current & sparkling crests
-        vec2 nUv2 = vec2(vRiverWPos.x * 0.068 - uRiverPhase * 0.56, vRiverWPos.z * 0.095 + sin(vRiverWPos.x * 0.05 - uRiverPhase * 1.4) * 0.14);
+        // Dual-layer scrolling viscous silt current normals moving strictly downstream (+X)
+        vec2 nUv2 = vec2(vRiverWPos.x * 0.068 - uRiverPhase * 0.56, vRiverWPos.z * 0.095 + sin(vRiverWPos.x * 0.042 - uRiverPhase * 1.15) * 0.12);
         vec3 nSample2 = texture2D(uRiverNormalMap2, nUv2).xyz * 2.0 - 1.0;
-        vec2 nUv3 = vec2(vRiverWPos.x * 0.135 - uRiverPhase * 0.92, vRiverWPos.z * 0.155 - uRiverPhase * 0.11);
+        vec2 nUv3 = vec2(vRiverWPos.x * 0.145 - uRiverPhase * 0.94, vRiverWPos.z * 0.165 - uRiverPhase * 0.06);
         vec3 nSample3 = texture2D(uRiverNormalMap2, nUv3).xyz * 2.0 - 1.0;
-        vec3 combinedWaveN = normalize(vec3((nSample2.xy * 0.55 + nSample3.xy * 0.45) * 0.95, 1.0));
-        normal = normalize(mix(normal, normalize(normal + vec3(combinedWaveN.x, combinedWaveN.y, 0.0) * 0.65), 0.72));`,
+        vec3 combinedWaveN = normalize(vec3((nSample2.xy * 0.58 + nSample3.xy * 0.42) * 0.92, 1.0));
+        normal = normalize(mix(normal, normalize(normal + vec3(combinedWaveN.x, combinedWaveN.y, 0.0) * 0.68), 0.78));`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // 1. Elongated 6:1 downstream current filaments with turbulent eddy warp (flows strongly +X)
-        float eddyWarp = rvNoise(vec2(vRiverWPos.x * 0.055 - uRiverPhase * 0.85, vRiverWPos.z * 0.11)) * 1.4;
-        float nStreakA = rvNoise(vec2(vRiverWPos.x * 0.045 - uRiverPhase * 1.35, vRiverWPos.z * 0.34 + eddyWarp));
-        float nStreakB = rvNoise(vec2(vRiverWPos.x * 0.115 - uRiverPhase * 2.45, vRiverWPos.z * 0.72 - eddyWarp * 0.75));
-        float nMicro = rvNoise(vec2(vRiverWPos.x * 0.32 - uRiverPhase * 3.95, vRiverWPos.z * 1.18 + eddyWarp * 0.4));
-        float flowWave = nStreakA * 0.48 + nStreakB * 0.36 + nMicro * 0.16;
+        // 1. Viscous black river-silt current ribbons (flows strictly +X)
+        float eddyWarp = rvNoise(vec2(vRiverWPos.x * 0.090 - uRiverPhase * 0.85, vRiverWPos.z * 0.17)) * 1.40;
+        float nStreakA = rvNoise(vec2(vRiverWPos.x * 0.10 - uRiverPhase * 1.45, vRiverWPos.z * 0.58 + eddyWarp));
+        float nStreakB = rvNoise(vec2(vRiverWPos.x * 0.22 - uRiverPhase * 2.45, vRiverWPos.z * 1.08 - eddyWarp * 0.70));
+        float nMicro = rvNoise(vec2(vRiverWPos.x * 0.48 - uRiverPhase * 3.80, vRiverWPos.z * 1.75 + eddyWarp * 0.35));
+        float flowWave = nStreakA * 0.44 + nStreakB * 0.36 + nMicro * 0.20;
 
-        // 2. Deep glacial blue-teal channel absorption (linear RGB!) with luminous shallow turquoise shelves
+        // 2. Permanent thick black river-silt base (#090A0C center -> #121418 shallows, linear RGB)
         float centerDist = abs(vRiverUv.y - 0.5);
         float bankProx = smoothstep(0.22, 0.49, centerDist);
-        vec3 deepGlacial = vec3(0.008, 0.072, 0.125);
-        vec3 midTeal = vec3(0.018, 0.165, 0.225);
-        vec3 shallowTurquoise = vec3(0.042, 0.245, 0.285);
-        vec3 baseWater = mix(deepGlacial, midTeal, clamp(flowWave * 0.75 + bankProx * 0.45, 0.0, 1.0));
-        baseWater = mix(baseWater, shallowTurquoise, smoothstep(0.28, 0.48, centerDist) * 0.65);
+        vec3 deepBlackSilt = vec3(0.0024, 0.0027, 0.0033); // #090A0C obsidian silt
+        vec3 midBlackSilt = vec3(0.0042, 0.0047, 0.0056);
+        vec3 shallowMudSilt = vec3(0.0068, 0.0074, 0.0085);
+        vec3 baseWater = mix(deepBlackSilt, midBlackSilt, clamp(flowWave * 0.62 + bankProx * 0.38, 0.0, 1.0));
+        baseWater = mix(baseWater, shallowMudSilt, smoothstep(0.28, 0.48, centerDist) * 0.72);
 
-        // 3. Sharp Schlick Fresnel sky/mountain/canyon reflections (dark canyon walls hug banks, crisp sky center)
+        // 3. Oily wet Fresnel sheen reflecting dim canyon sky/moonlight while keeping obsidian silt pitch-black
         vec3 viewDirW = normalize(cameraPosition - vRiverWPos);
-        float fresnel = pow(1.0 - max(0.0, viewDirW.y), 3.6);
-        vec3 canyonWallReflect = vec3(0.020, 0.036, 0.048) + uRiverSkyColor * 0.14;
-        vec3 skyReflectCol = mix(uRiverSkyColor * 0.72, canyonWallReflect, smoothstep(0.20, 0.47, centerDist) * 0.78);
-        vec3 waterCol = mix(baseWater, skyReflectCol, clamp(0.08 + fresnel * 0.52 + (nMicro - 0.5) * 0.06, 0.0, 0.72));
+        float fresnel = pow(1.0 - max(0.0, viewDirW.y), 4.2);
+        vec3 canyonWallReflect = vec3(0.0025, 0.003, 0.004) + uRiverSkyColor * 0.012;
+        vec3 skyReflectCol = mix(uRiverSkyColor * 0.075, canyonWallReflect, smoothstep(0.12, 0.46, centerDist) * 0.88);
+        vec3 waterCol = mix(baseWater, skyReflectCol, clamp(0.015 + fresnel * 0.16 + (nMicro - 0.5) * 0.015, 0.0, 0.20));
 
-        // 4. Crisp sunlit specular sparkles racing along fast wave crests!
-        vec3 waveN = normalize(vec3((nStreakB - 0.5) * 0.62 + (nMicro - 0.5) * 0.52, 1.0, (nStreakA - 0.5) * 0.55));
+        // 4. Glossy viscous specular highlights riding the black silt swells (roughness 0.15 oily glint)
+        vec3 waveN = normalize(vec3((nStreakB - 0.5) * 0.56 + (nMicro - 0.5) * 0.44, 1.0, (nStreakA - 0.5) * 0.48));
         vec3 sunDirN = normalize(uSunDir);
         vec3 halfVec = normalize(viewDirW + sunDirN);
-        float specGlint = pow(max(0.0, dot(waveN, halfVec)), 72.0) * smoothstep(0.45, 0.92, nMicro);
-        float broadSheen = pow(max(0.0, dot(waveN, halfVec)), 18.0) * 0.18;
-        waterCol += uSunColor * (specGlint * 1.95 + broadSheen) * clamp(uSunIntensity, 0.18, 1.25);
+        float specGlint = pow(max(0.0, dot(waveN, halfVec)), 96.0) * smoothstep(0.54, 0.94, nMicro);
+        float broadSheen = pow(max(0.0, dot(waveN, halfVec)), 28.0) * 0.045;
+        waterCol += mix(vec3(0.28, 0.30, 0.34), uSunColor, 0.45) * (specGlint * 0.95 + broadSheen) * clamp(uSunIntensity, 0.22, 1.05);
 
-        // 5. Crisp lacy animated whitewater foam ribbons racing down rapid channels & hugging canyon banks
-        float bankFoam = smoothstep(0.37, 0.49, centerDist) * smoothstep(0.44, 0.80, flowWave);
-        float rapidSignal = nStreakA * 0.52 + nStreakB * 0.48;
-        float channelRibbon1 = smoothstep(0.67, 0.86, rapidSignal) * (1.0 - smoothstep(0.30, 0.48, centerDist)) * (0.55 + 0.45 * nMicro);
-        float channelRibbon2 = smoothstep(0.74, 0.92, nStreakB * 0.58 + nMicro * 0.42) * 0.52;
+        // 5. Dirty ash-grey / charcoal silt-froth ribbons along banks & boulder wakes (never bright clean blue-white!)
+        float bankFoam = smoothstep(0.42, 0.495, centerDist) * smoothstep(0.56, 0.88, flowWave);
+        float rapidSignal = nStreakA * 0.48 + nStreakB * 0.52;
+        float channelRibbon1 = smoothstep(0.80, 0.95, rapidSignal) * (1.0 - smoothstep(0.28, 0.46, centerDist)) * (0.45 + 0.55 * nMicro);
+        float channelRibbon2 = smoothstep(0.85, 0.96, nStreakB * 0.55 + nMicro * 0.45) * 0.24;
 
-        // 6. Swirling whitewater collars & sharp downstream V-wakes hugging ALL 16 emerging river boulders!
+        // 6. Dark silt-foam collars & V-wakes behind shoal boulders
         float boulderWakeFoam = 0.0;
         for (int bi = 0; bi < 16; bi++) {
           vec3 bSpec = uBoulderWakes[bi];
           vec2 rel = vRiverWPos.xz - bSpec.xy;
           float bDist = length(rel);
-          // Tight frothy collar hugging boulder waterline
-          float collar = (1.0 - smoothstep(bSpec.z * 0.85, bSpec.z * 1.62, bDist)) * smoothstep(0.28, 0.76, nMicro * 0.65 + nStreakB * 0.35);
-          // Downstream turbulent V-wake stretching +X behind the rock
+          float collar = (1.0 - smoothstep(bSpec.z * 0.85, bSpec.z * 1.52, bDist)) * smoothstep(0.36, 0.82, nMicro * 0.65 + nStreakB * 0.35);
           float dxDown = rel.x;
-          if (dxDown > -bSpec.z * 0.4 && dxDown < bSpec.z * 8.0) {
-            float downT = clamp((dxDown + bSpec.z * 0.4) / (bSpec.z * 8.0), 0.0, 1.0);
-            float spreadW = bSpec.z * (0.68 + downT * 1.55);
-            float wakeCore = (1.0 - smoothstep(spreadW * 0.25, spreadW * 0.88, abs(rel.y))) * pow(1.0 - downT, 1.35);
-            float vEdge = exp(-pow((abs(rel.y) - spreadW * 0.58) / max(0.45, bSpec.z * 0.24), 2.0)) * (1.0 - downT * 0.70);
-            float wakeNoise = smoothstep(0.32, 0.76, nStreakB * 0.55 + nMicro * 0.45);
-            boulderWakeFoam = max(boulderWakeFoam, (wakeCore * 0.52 + vEdge * 0.95) * wakeNoise);
+          if (dxDown > -bSpec.z * 0.35 && dxDown < bSpec.z * 8.4) {
+            float downT = clamp((dxDown + bSpec.z * 0.35) / (bSpec.z * 8.4), 0.0, 1.0);
+            float spreadW = bSpec.z * (0.58 + downT * 1.50);
+            float wakeCore = (1.0 - smoothstep(spreadW * 0.20, spreadW * 0.80, abs(rel.y))) * pow(1.0 - downT, 1.5);
+            float vEdge = exp(-pow((abs(rel.y) - spreadW * 0.56) / max(0.38, bSpec.z * 0.20), 2.0)) * (1.0 - downT * 0.72);
+            float wakeNoise = smoothstep(0.36, 0.82, nStreakB * 0.52 + nMicro * 0.48);
+            boulderWakeFoam = max(boulderWakeFoam, (wakeCore * 0.40 + vEdge * 0.95) * wakeNoise);
           }
-          boulderWakeFoam = max(boulderWakeFoam, collar * 1.12);
+          boulderWakeFoam = max(boulderWakeFoam, collar * 1.02);
         }
 
-        // 7. Intense churning whitewater plunge pool & racing foam tail beneath the 16m wooden waterwheel (10.5, 194.5)
-        float distWheel = length(vRiverWPos.xz - vec2(10.5, 194.5));
-        float wheelBoil = (1.0 - smoothstep(3.8, 15.5, distWheel)) * (0.64 + 0.36 * sin(distWheel * 2.1 - uRiverPhase * 8.6));
-        float wheelTail = smoothstep(5.0, 14.0, vRiverWPos.x) * (1.0 - smoothstep(14.0, 74.0, vRiverWPos.x))
-                        * (1.0 - smoothstep(3.2, 12.8, abs(vRiverWPos.z - 194.5)))
-                        * smoothstep(0.30, 0.75, nStreakA * 0.5 + nStreakB * 0.5);
+        // 7. Thick churning silt-scum downstream (+X) behind the 16m waterwheel
+        float dxW = vRiverWPos.x - 10.5;
+        float dzW = vRiverWPos.z - 194.5;
+        float wheelChurn = 0.0;
+        if (dxW > -7.0 && dxW < 52.0 && abs(dzW) < 12.0) {
+          float wDownT = clamp((dxW + 5.0) / 54.0, 0.0, 1.0);
+          float halfSlot = 2.5 + wDownT * 4.2;
+          float raceEnv = smoothstep(-5.5, 4.5, dxW) * (1.0 - smoothstep(12.0, 50.0, dxW));
+          float raceCore = (1.0 - smoothstep(halfSlot * 0.32, halfSlot * 1.08, abs(dzW))) * raceEnv;
+          float pierWakeN = exp(-pow((dzW + 3.45 + wDownT * 1.5) / (0.85 + wDownT * 1.3), 2.0)) * smoothstep(-4.0, 3.0, dxW) * (1.0 - wDownT * 0.85);
+          float pierWakeS = exp(-pow((dzW - 3.45 - wDownT * 1.5) / (0.85 + wDownT * 1.3), 2.0)) * smoothstep(-4.0, 3.0, dxW) * (1.0 - wDownT * 0.85);
+          float churnTex = smoothstep(0.30, 0.80, nStreakA * 0.38 + nStreakB * 0.38 + nMicro * 0.24);
+          wheelChurn = clamp((raceCore * 0.94 + (pierWakeN + pierWakeS) * 0.62) * (0.36 + 0.64 * churnTex), 0.0, 1.0);
+        }
 
         float totalFoam = clamp(
-          bankFoam * 0.82 +
-          channelRibbon1 * 0.68 +
-          channelRibbon2 * 0.40 +
-          boulderWakeFoam * 0.98 +
-          wheelBoil * 1.05 +
-          wheelTail * 0.88,
+          bankFoam * 0.45 +
+          channelRibbon1 * 0.26 +
+          channelRibbon2 * 0.18 +
+          boulderWakeFoam * 0.72 +
+          wheelChurn * 0.82,
           0.0,
-          0.96
+          0.74
         );
-        vec3 foamTint = mix(vec3(0.76, 0.86, 0.92), vec3(0.95, 0.98, 1.0), clamp(uSunIntensity * 0.72, 0.0, 1.0));
-        foamTint *= mix(vec3(1.0), uSunColor * 1.04, 0.16);
-        diffuseColor.rgb = mix(waterCol, foamTint, totalFoam);`,
+        // Dirty oil-slick silt-scum tint (charcoal-ash, keeping river unmistakably viscous black silt!)
+        vec3 siltFrothTint = mix(vec3(0.032, 0.035, 0.040), vec3(0.068, 0.072, 0.078), clamp(uSunIntensity * 0.65, 0.0, 1.0));
+        diffuseColor.rgb = mix(waterCol, siltFrothTint, totalFoam);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float bankFoamR = smoothstep(0.36, 0.49, abs(vRiverUv.y - 0.5));
-        float distWR = length(vRiverWPos.xz - vec2(10.5, 194.5));
-        float wheelFoamR = 1.0 - smoothstep(4.0, 14.5, distWR);
-        roughnessFactor = clamp(0.065 + (bankFoamR * 0.44 + wheelFoamR * 0.62), 0.055, 0.80);`,
+        float bankFoamR = smoothstep(0.38, 0.49, abs(vRiverUv.y - 0.5));
+        float dxWR = vRiverWPos.x - 10.5;
+        float dzWR = abs(vRiverWPos.z - 194.5);
+        float wheelFoamR = smoothstep(-5.0, 5.0, dxWR) * (1.0 - smoothstep(14.0, 48.0, dxWR)) * (1.0 - smoothstep(2.5, 8.5, dzWR));
+        roughnessFactor = clamp(0.15 + (bankFoamR * 0.14 + wheelFoamR * 0.20), 0.14, 0.42);`,
       );
   };
+
+  // Loop-20 Heavy Blackened Wrought-Iron Overhang Brackets & Inward Spikes (#1A1D21, roughness 0.48, metalness 0.65)
+  const wroughtIronOverhang = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#1A1D21'),
+    normalMap: ironMaps.normalMap,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughness: 0.48,
+    metalness: 0.65,
+    envMapIntensity: 0.85,
+  });
+
+  // Loop-20 Thick Viscous Black River-Silt Coating for Waterwheel Paddles & Wet Silt Debris (#090A0C, roughness 0.15)
+  const blackSiltPaddles = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#090A0C'),
+    normalMap: timberMaps.normalMap,
+    normalScale: new THREE.Vector2(0.62, 0.62),
+    roughness: 0.15,
+    metalness: 0.08,
+    envMapIntensity: 0.75,
+  });
 
   const lanternEmissive = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#ffcb7d'),
@@ -2738,13 +2824,64 @@ export function createWorldMaterialBank(
   })();
 
   const oxidizedBrass = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#c9a45c'),
     map: brassMaps.map,
     roughnessMap: brassMaps.roughnessMap,
     normalMap: brassMaps.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.95, 0.95),
     roughness: 1.0,
-    metalness: 0.78,
+    metalness: 0.82,
   });
+  oxidizedBrass.customProgramCacheKey = () => 'aged_brass_verdigris_v1';
+  oxidizedBrass.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vBrassWPos;
+        varying vec3 vBrassWNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 bWPos = modelMatrix * vec4(transformed, 1.0);
+        vBrassWPos = bWPos.xyz;
+        vBrassWNorm = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vBrassWPos;
+        varying vec3 vBrassWNorm;
+        float brHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float brNoise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(brHash(i), brHash(i + vec2(1.0, 0.0)), u.x),
+            mix(brHash(i + vec2(0.0, 1.0)), brHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float patinaN = brNoise(vBrassWPos.xy * 0.65 + vBrassWPos.z * 0.45) * 0.6 + brNoise(vBrassWPos.xz * 1.8) * 0.4;
+        float seamVerdigris = smoothstep(0.54, 0.84, patinaN) * (0.45 + 0.55 * smoothstep(-0.2, 0.75, vBrassWNorm.y));
+        float darkTarnish = smoothstep(0.35, 0.78, brNoise(vBrassWPos.yz * 0.9 - 2.4));
+        vec3 agedBrass = diffuseColor.rgb * (0.80 + (1.0 - darkTarnish) * 0.28);
+        vec3 verdigris = vec3(0.16, 0.36, 0.30);
+        diffuseColor.rgb = mix(agedBrass, verdigris, clamp(seamVerdigris * 0.44, 0.0, 0.42));`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float patinaNR = brNoise(vBrassWPos.xy * 0.65 + vBrassWPos.z * 0.45);
+        float verdMaskR = smoothstep(0.56, 0.84, patinaNR);
+        roughnessFactor = clamp(mix(roughnessFactor * 0.56, 0.78, verdMaskR * 0.65), 0.24, 0.86);`,
+      );
+  };
 
   // 2. South Wall Culvert Spillway Waterfall Foam (animated scroll)
   const waterfallTex = (() => {
@@ -2830,7 +2967,14 @@ export function createWorldMaterialBank(
 
           ${
             hasDistFade
-              ? `// Smoothly shrink grass, wheat & wildflower height to 0.0 between 55m and 75m (hard cutoff past 75m, zero popping!)
+              ? isWheat
+                ? `// Smooth 55m-75m cubic distance fade on golden wheat (gradual height & width taper, zero horizon pop!)
+          float grassCamDist = length(windRootWorld.xz - cameraPosition.xz);
+          float wheatFadeLin = clamp((75.0 - grassCamDist) / 20.0, 0.0, 1.0);
+          float grassDistFade = wheatFadeLin * wheatFadeLin * (3.0 - 2.0 * wheatFadeLin);
+          windScaledPos.y *= grassDistFade * grassDistFade;
+          windScaledPos.xz *= mix(0.0, 1.0, sqrt(grassDistFade));`
+                : `// Smoothly shrink grass & wildflower height to 0.0 between 55m and 75m (hard cutoff past 75m, zero popping!)
           float grassCamDist = length(windRootWorld.xz - cameraPosition.xz);
           float grassDistFade = 1.0 - smoothstep(55.0, 75.0, grassCamDist);
           windScaledPos *= grassDistFade;`
@@ -3546,6 +3690,8 @@ export function createWorldMaterialBank(
     approachRoad,
     exitRoad,
     rustedIron,
+    wroughtIronOverhang,
+    blackSiltPaddles,
     weatheredTimber,
     limestoneCliff,
     riverWater,
@@ -3744,6 +3890,8 @@ export function createWorldMaterialBank(
     approachRoad,
     exitRoad,
     rustedIron,
+    wroughtIronOverhang,
+    blackSiltPaddles,
     weatheredTimber,
     limestoneCliff,
     riverWater,

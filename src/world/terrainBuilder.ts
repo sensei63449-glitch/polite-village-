@@ -23,7 +23,10 @@ import {
   registerSolidFootprint,
   smoothstep,
 } from '../engine/spatialLock';
-import { RIVER_BOULDER_WAKES } from './pass5AlpineRiver';
+import {
+  RIVER_BANK_CLUSTER_BOULDERS,
+  RIVER_BOULDER_WAKES,
+} from './pass5AlpineRiver';
 import {
   OUTER_ROAD_STYLES,
   getEastRoadSlope,
@@ -121,6 +124,16 @@ function buildHighlandTerrainMesh(materials: WorldMaterialBank): THREE.Mesh {
       if (dEast < 9.0) {
         const sT = 1.0 - smoothstep(3.2, 8.8, dEast);
         tmp.lerp(colRoadShoulder, sT * 0.55);
+      }
+    }
+
+    // Subtle dry stony-earth footpath blending naturally onto the South Cliff Horn bench (ZERO shiny mud ribbon!)
+    if (x > -46 && x < 62 && z > 163 && z < 176 && y > -1.4 && slope < 0.38) {
+      const { dist: cliffPathDist } = distanceToPolylineXZ(x, z, SOUTH_TRAIL_POINTS);
+      if (cliffPathDist < 3.6) {
+        const pathT = (1.0 - smoothstep(0.9, 3.5, cliffPathDist)) * (0.58 + 0.25 * nDetail);
+        const pathStoneCol = tmp.clone().set('#6e685e');
+        tmp.lerp(pathStoneCol, pathT);
       }
     }
 
@@ -323,11 +336,12 @@ function buildRoadWearStones(materials: WorldMaterialBank): THREE.InstancedMesh 
  */
 function buildSouthCanyonRiver(materials: WorldMaterialBank): {
   riverMesh: THREE.Mesh;
+  distantMistGroup: THREE.Group;
   updateMist: (elapsedSec: number) => void;
 } {
-  const startX = -350;
-  const endX = 735;
-  const segs = 200;
+  const startX = -420;
+  const endX = 685;
+  const segs = 220;
   const cols = 15;
   const positions = new Float32Array((segs + 1) * cols * 3);
   const uvs = new Float32Array((segs + 1) * cols * 2);
@@ -376,12 +390,86 @@ function buildSouthCanyonRiver(materials: WorldMaterialBank): {
   riverMesh.receiveShadow = true;
   riverMesh.castShadow = false;
 
-  // Pass 5 removes opaque canyon floor fog clouds so the rushing y = -30m river reads crystal clear
-  const updateMist = (_elapsedSec: number): void => {
-    void _elapsedSec;
+  // Soft layered distant canyon river mist tucked ONLY far down-gorge around the overlapping canyon bends
+  // (keeps foreground waterwheel & horn rig 100% crisp, tagged excludeFromGlbExport = true!)
+  const distantMistGroup = new THREE.Group();
+  distantMistGroup.name = 'DISTANT_CANYON_GORGE_MIST';
+  distantMistGroup.userData.excludeFromGlbExport = true;
+
+  const mistCanvas = document.createElement('canvas');
+  mistCanvas.width = 128;
+  mistCanvas.height = 128;
+  const mCtx = mistCanvas.getContext('2d')!;
+  const grad = mCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(198, 214, 224, 0.38)');
+  grad.addColorStop(0.45, 'rgba(182, 202, 216, 0.20)');
+  grad.addColorStop(1, 'rgba(170, 192, 208, 0.0)');
+  mCtx.fillStyle = grad;
+  mCtx.fillRect(0, 0, 128, 128);
+
+  const mistTex = new THREE.CanvasTexture(mistCanvas);
+  mistTex.colorSpace = THREE.SRGBColorSpace;
+  mistTex.needsUpdate = true;
+  const mistMat = new THREE.MeshBasicMaterial({
+    map: mistTex,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const mistGeo = new THREE.PlaneGeometry(1, 1);
+  const mistSpecs: Array<{
+    x: number;
+    y: number;
+    z: number;
+    w: number;
+    h: number;
+    ry: number;
+    phase: number;
+  }> = [
+    // Far eastern gorge bend (curves behind overlapping bluffs at x = 225..470)
+    { x: 235, y: -21.5, z: getCanyonCenterZ(235) + 4, w: 72, h: 24, ry: -0.45, phase: 0.2 },
+    { x: 275, y: -18.0, z: getCanyonCenterZ(275) - 6, w: 86, h: 28, ry: -0.75, phase: 1.4 },
+    { x: 315, y: -15.5, z: getCanyonCenterZ(315) + 8, w: 98, h: 32, ry: -0.95, phase: 2.3 },
+    { x: 360, y: -12.0, z: getCanyonCenterZ(360) - 4, w: 112, h: 36, ry: -1.12, phase: 3.1 },
+    { x: 415, y: -9.0, z: getCanyonCenterZ(415) + 6, w: 128, h: 42, ry: -1.24, phase: 4.5 },
+    { x: 470, y: -6.0, z: getCanyonCenterZ(470), w: 144, h: 48, ry: -1.32, phase: 5.2 },
+    // Far western upstream bend (x = -210..-330)
+    { x: -215, y: -21.0, z: getCanyonCenterZ(-215), w: 74, h: 24, ry: 0.52, phase: 0.9 },
+    { x: -265, y: -16.0, z: getCanyonCenterZ(-265) + 8, w: 92, h: 30, ry: 0.78, phase: 2.7 },
+    { x: -320, y: -11.0, z: getCanyonCenterZ(-320) - 6, w: 116, h: 38, ry: 0.98, phase: 4.1 },
+  ];
+
+  const mistInst = new THREE.InstancedMesh(mistGeo, mistMat, mistSpecs.length);
+  mistInst.name = 'DISTANT_CANYON_MIST_CARDS';
+  mistInst.castShadow = false;
+  mistInst.receiveShadow = false;
+  mistInst.userData.excludeFromGlbExport = true;
+
+  const mDummy = new THREE.Object3D();
+  const applyMistMatrices = (elapsedSec: number) => {
+    for (let i = 0; i < mistSpecs.length; i++) {
+      const s = mistSpecs[i];
+      const driftX = Math.sin(elapsedSec * 0.22 + s.phase) * 4.5;
+      const driftY = Math.cos(elapsedSec * 0.18 + s.phase) * 1.2;
+      mDummy.position.set(s.x + driftX, s.y + driftY, s.z);
+      mDummy.rotation.set(0, s.ry, 0);
+      mDummy.scale.set(s.w, s.h, 1);
+      mDummy.updateMatrix();
+      mistInst.setMatrixAt(i, mDummy.matrix);
+    }
+    mistInst.instanceMatrix.needsUpdate = true;
+  };
+  applyMistMatrices(0);
+  mistInst.computeBoundingSphere();
+  distantMistGroup.add(mistInst);
+
+  const updateMist = (elapsedSec: number): void => {
+    applyMistMatrices(elapsedSec);
   };
 
-  return { riverMesh, updateMist };
+  return { riverMesh, distantMistGroup, updateMist };
 }
 
 /**
@@ -444,8 +532,8 @@ function buildEastValleyDistantRiver(materials: WorldMaterialBank): THREE.Mesh {
 }
 
 /**
- * Pass 5 Instanced Emerging River Boulders (1 draw call, 16 boulders aligned 1:1 with RIVER_BOULDER_WAKES).
- * Each boulder roots deeply into the -43m carved riverbed and breaks through the y = -30m rushing rapids.
+ * Instanced Organic River Boulder Clusters & Jagged Mid-Stream Shoals (1 draw call!).
+ * Combines all 16 primary wake-casting shoals + ~60 mossy wet bank/shoal cluster boulders.
  */
 function buildRiverBoulders(materials: WorldMaterialBank): THREE.InstancedMesh {
   const rawGeo = new THREE.IcosahedronGeometry(1.0, 2);
@@ -455,24 +543,25 @@ function buildRiverBoulders(materials: WorldMaterialBank): THREE.InstancedMesh {
     let vy = pos.getY(i);
     let vz = pos.getZ(i);
 
-    const n1 = fbm2D(vx * 1.4 + 2.3, vz * 1.4 + vy * 1.2 - 1.1, 3, 6211);
-    const n2 = fbm2D(vx * 2.9 - 4.7, vy * 2.4 + vz * 2.1, 2, 9137);
-    // Flatten crown slightly like river-scoured granite while keeping craggy fractured sides
-    const crownFlatten = vy > 0.35 ? 0.84 : 1.0;
-    const radialScale = 0.84 + n1 * 0.34 + (n2 - 0.5) * 0.14;
+    const n1 = fbm2D(vx * 1.45 + 2.3, vz * 1.45 + vy * 1.25 - 1.1, 3, 6211);
+    const n2 = fbm2D(vx * 3.1 - 4.7, vy * 2.5 + vz * 2.2, 2, 9137);
+    // Angular jagged shoal facets with broader grounded base and faceted water-worn crown
+    const baseBroaden = vy < 0 ? 1.16 : 0.92;
+    const radialScale = (0.82 + n1 * 0.36 + (n2 - 0.5) * 0.18) * baseBroaden;
     vx *= radialScale;
-    vz *= radialScale * 0.92;
-    vy = vy * crownFlatten * (0.9 + n1 * 0.22);
+    vz *= radialScale * 0.90;
+    vy = vy * (vy > 0.3 ? 0.86 : 1.04) * (0.88 + n1 * 0.24);
     pos.setXYZ(i, vx, vy, vz);
   }
   const boulderGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
   rawGeo.dispose();
   boulderGeo.computeVertexNormals();
 
+  const allBoulders = [...RIVER_BOULDER_WAKES, ...RIVER_BANK_CLUSTER_BOULDERS];
   const inst = new THREE.InstancedMesh(
     boulderGeo,
     materials.limestoneCliff,
-    RIVER_BOULDER_WAKES.length,
+    allBoulders.length,
   );
   inst.name = 'SOUTH_CANYON_RIVER_BOULDERS';
   inst.castShadow = true;
@@ -482,26 +571,22 @@ function buildRiverBoulders(materials: WorldMaterialBank): THREE.InstancedMesh {
   const color = new THREE.Color();
   const rng = createPRNG(9527);
 
-  for (let i = 0; i < RIVER_BOULDER_WAKES.length; i++) {
-    const b = RIVER_BOULDER_WAKES[i];
-    const bedY = Math.min(getGroundY(b.x, b.z) - 1.2, RIVER_WATER_Y - 8.5);
+  for (let i = 0; i < allBoulders.length; i++) {
+    const b = allBoulders[i];
+    const bedY = Math.min(getGroundY(b.x, b.z) - 1.8, RIVER_WATER_Y - 7.5);
     const topY = RIVER_WATER_Y + b.heightAboveWater;
-    const halfH = Math.max(3.5, (topY - bedY) * 0.54);
-    const centerY = topY - halfH * 0.88;
+    const halfH = Math.max(3.2, (topY - bedY) * 0.55);
+    const centerY = topY - halfH * 0.86;
 
     dummy.position.set(b.x, centerY, b.z);
-    dummy.rotation.set(
-      (rng() - 0.5) * 0.16,
-      b.rotY,
-      (rng() - 0.5) * 0.16,
-    );
-    dummy.scale.set(b.radius * 1.12, halfH, b.radius * 0.94);
+    dummy.rotation.set(b.tiltX, b.yaw, b.tiltZ);
+    dummy.scale.set(b.radius * b.scaleX, halfH, b.radius * b.scaleZ);
     dummy.updateMatrix();
     inst.setMatrixAt(i, dummy.matrix);
 
-    // Wet dark slate-granite shading so emerging boulders contrast sharply against whitewater V-wakes
-    const shade = 0.54 + rng() * 0.22;
-    color.setRGB(shade * 0.88, shade * 0.94, shade * 1.0);
+    // Natural mossy slate-limestone tone (bottom 1.5m wetline darkens automatically via canyon_rock shader!)
+    const shade = 0.72 + rng() * 0.26;
+    color.setRGB(shade * 0.90, shade * 0.96, shade * 0.92);
     inst.setColorAt(i, color);
   }
   inst.instanceMatrix.needsUpdate = true;
@@ -511,33 +596,31 @@ function buildRiverBoulders(materials: WorldMaterialBank): THREE.InstancedMesh {
 }
 
 /**
- * Pass 4.5 Dramatic Stepped Limestone Cliff Rock Ledges (1 InstancedMesh, ~300 sculpted strata outcrops).
- * Replaces smooth stretched canyon slopes with bold chiseled highland rock shelves along BOTH canyon walls.
+ * Embedded Stratified Canyon Cliff Buttresses + Overlapping Distant Gorge Headlands (1 InstancedMesh).
+ * Every rock outcrop is tapered wider at the bottom and deeply embedded into the cliff bank slope
+ * so ZERO floating horizontal rectangular slabs ever protrude into empty canyon air!
  */
 function buildSteppedCanyonCliffLedges(materials: WorldMaterialBank): THREE.InstancedMesh {
-  // Sculpted angular stratified limestone shelf geometry (wide flat stepped bedding top + jagged fracture cliff face)
-  const rawGeo = new THREE.BoxGeometry(10.0, 5.2, 7.6, 5, 3, 4);
+  // Smoothly shaded organic tapered cliff buttress (indexed normals eliminate flat-triangle zebra striping!)
+  const rawGeo = new THREE.BoxGeometry(9.8, 9.2, 8.8, 6, 6, 5);
   const pos = rawGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     let vx = pos.getX(i);
     let vy = pos.getY(i);
     let vz = pos.getZ(i);
 
-    const n1 = fbm2D(vx * 0.24 + 4.1, vz * 0.24 + vy * 0.35 + 1.7, 3, 7321);
-    const n2 = fbm2D(vx * 0.55 - 2.3, vy * 0.65 + 6.4, 2, 4129);
-    // Horizontal geological strata step ledges
-    const strataStep = Math.sin(vy * 1.7) * 0.52;
-    // Narrow bottom slightly so upper shelf overhangs dramatically
-    const overhang = vy > 0 ? 1.0 + (vy / 2.6) * 0.14 : 0.88;
-    vx = vx * overhang + (n1 - 0.5) * 2.1 + strataStep * 0.45;
-    vz = vz * overhang + (n2 - 0.5) * 1.85 + strataStep * 0.65;
-    // Keep top terrace slightly flatter & rugged for stepped rock shelf silhouette
-    vy += (n1 - 0.5) * (vy > 1.8 ? 0.55 : 1.05);
+    const h01 = (vy + 4.6) / 9.2; // 0 at bottom base, 1 at top crest
+    const n1 = fbm2D(vx * 0.18 + 4.1, vz * 0.18 + vy * 0.22 + 1.7, 3, 7321);
+    const n2 = fbm2D(vx * 0.36 - 2.3, vy * 0.34 + 6.4, 2, 4129);
+    // Taper inward toward the top so every cliff outcrop forms a stable grounded rock buttress!
+    const taper = 1.26 - h01 * 0.44;
+    vx = vx * taper + (n1 - 0.5) * 2.2;
+    vz = vz * taper + (n2 - 0.5) * 2.0;
+    vy += (n1 - 0.5) * 0.95;
     pos.setXYZ(i, vx, vy, vz);
   }
-  const ledgeGeo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
-  rawGeo.dispose();
-  ledgeGeo.computeVertexNormals();
+  rawGeo.computeVertexNormals();
+  const ledgeGeo = rawGeo;
 
   const rng = createPRNG(8492);
   const transforms: Array<{
@@ -553,47 +636,103 @@ function buildSteppedCanyonCliffLedges(materials: WorldMaterialBank): THREE.Inst
     shade: number;
   }> = [];
 
-  // Walk along BOTH North (-1) and South (+1) walls of the South River Canyon
-  for (let x = -235; x <= 510; x += 9.5) {
+  // 1. Walk along BOTH North (-1) and South (+1) walls of the South River Canyon with full slope cladding
+  //    North canyon buttresses stay strictly BELOW the rim/meadow/Horn path (topY <= -1.6m) so ZERO slabs
+  //    ever protrude into WATCHTOWER_SSW, the SW meadow, or the South Cliff Horn path!
+  const ledgeTopHalfBase = 5.1; // BoxGeometry half-height 4.6m + 0.5m noise relief
+  for (let x = -255; x <= 520; x += 9.5) {
     const cz = getCanyonCenterZ(x);
     const halfW = getCanyonHalfWidth(x);
 
     for (const side of [-1, 1]) {
-      // 2-3 stepped vertical cliff tiers per x-station
-      const tiers = [0.68, 0.92, 1.12];
+      const tiers = side < 0 ? [0.64, 0.77, 0.89, 1.00] : [0.76, 0.94, 1.12];
       for (let tIdx = 0; tIdx < tiers.length; tIdx++) {
-        if (rng() > 0.78 && Math.abs(x - 16) > 85) continue; // Extra dense around Hero Horn Rig canyon vista!
-        const zOff = side * (halfW * tiers[tIdx] + (rng() - 0.5) * 5.2);
-        const lx = x + (rng() - 0.5) * 6.5;
-        const lz = cz + zOff;
+        if (rng() > 0.80 && Math.abs(x - 16) > 105) continue;
+        const sx = 1.05 + rng() * 1.45;
+        const sy = side < 0 ? 0.95 + rng() * 1.10 : 1.15 + rng() * 1.45;
+        const sz = 1.05 + rng() * 1.15;
 
-        // Keep strictly clear of South Wall masonry, South Cliff Trail, 16m Waterwheel & Horn Rig trestles
+        const lx = x + (rng() - 0.5) * 4.8;
+        const embedPush = side < 0 ? sz * 0.35 : sz * 1.55;
+        const lz = cz + side * (halfW * tiers[tIdx] + embedPush + (rng() - 0.5) * 2.0);
+
         const octDist = getOctagonApothemDist(lx, lz);
-        if (octDist < TOWN_APOTHEM + 9.0) continue;
-        if (Math.hypot(lx - 10.5, lz - 194.5) < 12.5) continue; // Clear of 16m waterwheel
-        if (Math.hypot(lx - 24.0, lz - 181.5) < 10.5) continue; // Clear of Horn Rig timber tower
+        if (octDist < TOWN_APOTHEM + (side < 0 ? 12.0 : 8.5)) continue;
+        if (Math.hypot(lx - 10.5, lz - 194.5) < 14.5) continue; // Clear of 16m waterwheel & piers
+        if (Math.hypot(lx - 22.0, lz - 178.5) < 13.0) continue; // Clear of Horn Rig timber A-frame & bellows
 
-        const gy = getGroundY(lx, lz);
-        if (gy > -2.5 || gy < RIVER_WATER_Y - 1.5) continue;
-
-        const sx = 0.85 + rng() * 1.45;
-        const sy = 0.85 + rng() * 1.35;
-        const sz = 0.8 + rng() * 1.1;
-
-        transforms.push({
-          x: lx,
-          y: gy - 0.6 + (rng() - 0.5) * 1.2,
-          z: lz,
-          rx: (rng() - 0.5) * 0.14,
-          ry: (side > 0 ? Math.PI : 0) + (rng() - 0.5) * 0.55,
-          rz: (rng() - 0.5) * 0.12,
-          sx,
-          sy,
-          sz,
-          shade: 0.74 + rng() * 0.34,
-        });
+        // Sample terrain at center AND at the canyon-facing outer toe of the buttress to eliminate ALL overhang gaps!
+        const gyCenter = getGroundY(lx, lz);
+        const gyCanyonToe = getGroundY(lx, lz - side * sz * 2.8);
+        if (side < 0) {
+          // North cliff wall: strictly on the descending canyon slope, NEVER protruding above the rim!
+          if (gyCenter > -1.35 || gyCenter < RIVER_WATER_Y - 1.5) continue;
+          const topHalfH = ledgeTopHalfBase * sy;
+          const maxTopY = Math.min(gyCenter - 0.45, -1.65);
+          const anchorY = Math.min(maxTopY - topHalfH, gyCanyonToe + sy * 3.1);
+          if (anchorY + topHalfH < RIVER_WATER_Y + 2.5) continue;
+          transforms.push({
+            x: lx,
+            y: anchorY,
+            z: lz,
+            rx: side * (0.04 + rng() * 0.06),
+            ry: (rng() - 0.5) * 0.42,
+            rz: (rng() - 0.5) * 0.06,
+            sx,
+            sy,
+            sz,
+            shade: 0.68 + rng() * 0.28,
+          });
+        } else {
+          if (gyCenter > 0.8 || gyCenter < RIVER_WATER_Y - 1.5) continue;
+          const anchorY = Math.min(gyCenter - 2.2, gyCanyonToe + sy * 2.4);
+          transforms.push({
+            x: lx,
+            y: anchorY,
+            z: lz,
+            rx: side * (0.04 + rng() * 0.06),
+            ry: Math.PI + (rng() - 0.5) * 0.42,
+            rz: (rng() - 0.5) * 0.06,
+            sx,
+            sy,
+            sz,
+            shade: 0.68 + rng() * 0.28,
+          });
+        }
       }
     }
+  }
+
+  // 2. Overlapping Distant Canyon Headland Bluffs curving cleanly across the far East & West bends
+  // (eliminates any sense of a flat green cutoff wall at the horizon!)
+  const headlandSpecs: Array<{ x: number; side: number; zMult: number; sx: number; sy: number; sz: number }> = [
+    { x: 255, side: -1, zMult: 0.96, sx: 4.8, sy: 4.4, sz: 3.8 },
+    { x: 315, side: -1, zMult: 0.88, sx: 6.2, sy: 5.6, sz: 4.6 },
+    { x: 375, side: -1, zMult: 0.82, sx: 7.4, sy: 6.4, sz: 5.4 },
+    { x: 445, side: -1, zMult: 0.75, sx: 8.6, sy: 7.2, sz: 6.0 },
+    { x: 290, side: 1, zMult: 1.02, sx: 5.4, sy: 4.8, sz: 4.2 },
+    { x: 365, side: 1, zMult: 0.96, sx: 6.8, sy: 5.8, sz: 5.0 },
+    { x: 455, side: 1, zMult: 0.92, sx: 8.2, sy: 6.8, sz: 5.8 },
+    { x: -245, side: -1, zMult: 0.92, sx: 5.6, sy: 4.8, sz: 4.2 },
+    { x: -315, side: 1, zMult: 0.90, sx: 6.8, sy: 5.8, sz: 5.0 },
+  ];
+  for (const h of headlandSpecs) {
+    const cz = getCanyonCenterZ(h.x);
+    const hw = getCanyonHalfWidth(h.x);
+    const lz = cz + h.side * hw * h.zMult;
+    const gy = getGroundY(h.x, lz);
+    transforms.push({
+      x: h.x,
+      y: Math.min(gy - 3.5, -14.0),
+      z: lz,
+      rx: h.side * 0.05,
+      ry: (h.side > 0 ? Math.PI : 0) + 0.35,
+      rz: 0,
+      sx: h.sx,
+      sy: h.sy,
+      sz: h.sz,
+      shade: 0.68,
+    });
   }
 
   const inst = new THREE.InstancedMesh(ledgeGeo, materials.limestoneCliff, transforms.length);
@@ -610,7 +749,7 @@ function buildSteppedCanyonCliffLedges(materials: WorldMaterialBank): THREE.Inst
     dummy.scale.set(t.sx, t.sy, t.sz);
     dummy.updateMatrix();
     inst.setMatrixAt(i, dummy.matrix);
-    color.setRGB(t.shade * 0.94, t.shade * 0.96, t.shade * 0.95);
+    color.setRGB(t.shade * 0.92, t.shade * 0.95, t.shade * 0.93);
     inst.setColorAt(i, color);
   }
   inst.instanceMatrix.needsUpdate = true;
@@ -811,9 +950,10 @@ export function buildMacroTerrainAndRoads(
   // 1. Continuous 1.6km+ Highland Valley Basin + 48m South River Canyon + Mountain Rim
   terrainGroup.add(buildHighlandTerrainMesh(materials));
 
-  // 2. Fast-Flowing Wall-to-Wall South River (-30.0m) + 16 Emerging River Boulders + Stepped Cliff Ledges
-  const { riverMesh, updateMist } = buildSouthCanyonRiver(materials);
+  // 2. Fast-Flowing Wall-to-Wall South River (-30.0m) + Organic River Boulder Clusters + Embedded Cliff Buttresses + Distant Bend Mist
+  const { riverMesh, distantMistGroup, updateMist } = buildSouthCanyonRiver(materials);
   terrainGroup.add(riverMesh);
+  terrainGroup.add(distantMistGroup);
   terrainGroup.add(buildEastValleyDistantRiver(materials));
   terrainGroup.add(buildRiverBoulders(materials));
   terrainGroup.add(buildSteppedCanyonCliffLedges(materials));
@@ -837,30 +977,9 @@ export function buildMacroTerrainAndRoads(
   );
   terrainGroup.add(westRoad);
 
-  // 4. South Cliffside Trail (narrow damp rocky-slate footpath hugging the canyon rim)
-  const southTrail = buildRoadRibbon(
-    'SOUTH_CLIFF_TRAIL',
-    (t) => {
-      const segFloat = t * (SOUTH_TRAIL_POINTS.length - 1);
-      const idx = Math.min(SOUTH_TRAIL_POINTS.length - 2, Math.floor(segFloat));
-      const frac = segFloat - idx;
-      const [ax, az] = SOUTH_TRAIL_POINTS[idx];
-      const [bx, bz] = SOUTH_TRAIL_POINTS[idx + 1];
-      const x = ax + (bx - ax) * frac;
-      const z = az + (bz - az) * frac;
-      const dx = bx - ax;
-      const dz = bz - az;
-      const len = Math.hypot(dx, dz) || 1;
-      return { x, z, nx: -dz / len, nz: dx / len };
-    },
-    120,
-    3.2,
-    0.16,
-    0.06,
-    materials.exitRoad,
-    OUTER_ROAD_STYLES.south_trail,
-  );
-  terrainGroup.add(southTrail);
+  // 4. (Intentionally omitted muddy SOUTH_CLIFF_TRAIL ribbon — the West main road stays clean with no
+  //     muddy side branch, and the South Cliff Horn bench uses natural dry stony terrain coloring with
+  //     ZERO glossy mud draped across cliff stones.)
 
   // 5. East Exit Road (organic meandering rural muddy field track with irregular puddles & rough dry stretches)
   const eastRoad = buildRoadRibbon(

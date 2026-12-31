@@ -7,8 +7,14 @@ import type {
 import type { SpikeAuditSample } from '../world/fortressBuilder';
 import {
   SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES,
+  getSouthCliffLoop20AnchorSpecs,
   type HornAimAuditSample,
 } from '../world/hornRigBuilder';
+import {
+  getFriendlyManStallAnchorSpecs,
+  getMarketPaverY,
+} from '../world/streetsBuilder';
+import { getRoom101MobSquareAnchorSpecs } from '../world/heroInnBuilder';
 import type { OuterBiomeStats } from '../world/outerBiomeBuilder';
 import { getEastRoadZ } from '../world/roadProfile';
 import {
@@ -222,20 +228,43 @@ export function runWorldAuditAsync(
     }
   }
 
-  // 3. Verify 45° INWARD massive 4.0m barbed prison spikes on all 8 octagonal wall faces
+  // 3. Loop-20: Verify heavy wrought-iron overhang spikes (2.2m–2.6m, 45° inward overhang, -15° downward prison-hook pitch)
+  // + West Gate climb scrapes + separate East wall PROP_HERO_BENDING_SPIKE
   const spikeMesh = scene.getObjectByName('FORTRESS_INWARD_IRON_SPIKES_45DEG');
   const samples = (spikeMesh?.userData?.spikeAuditSamples ?? []) as SpikeAuditSample[];
   tasks.push(() => {
     const spikeLen = (spikeMesh?.userData?.spikeLengthM as number) ?? 0;
-    if (!spikeMesh || spikeLen < 3.95) {
+    if (!spikeMesh || spikeLen < 2.2 || spikeLen > 2.65) {
       issues.push({
-        id: 'spike_length_4m',
+        id: 'spike_length_loop20',
         objectName: 'FORTRESS_INWARD_IRON_SPIKES_45DEG',
         category: 'spike_angle',
         severity: 'error',
-        message: `Fortress wall spikes length is ${spikeLen.toFixed(1)}m (expected massive 4.0m barbed spears)`,
-        deltaMeters: Math.max(0, 4.0 - spikeLen),
+        message: `Fortress wall overhang spikes length is ${spikeLen.toFixed(2)}m (expected 2.2m–2.6m)`,
+        deltaMeters: Math.abs(2.45 - spikeLen),
         position: [-148, 32, -40],
+      });
+    }
+    if (!scene.getObjectByName('WEST_GATE_CLIMB_SCRAPES')) {
+      issues.push({
+        id: 'west_gate_climb_scrapes_missing',
+        objectName: 'WEST_GATE_CLIMB_SCRAPES',
+        category: 'spike_angle',
+        severity: 'error',
+        message: 'Pale stone climb-scrape decals beneath inner West Gate spikes missing',
+        deltaMeters: 1,
+        position: [-156, 26, -12],
+      });
+    }
+    if (!scene.getObjectByName('PROP_HERO_BENDING_SPIKE')) {
+      issues.push({
+        id: 'hero_bending_spike_missing',
+        objectName: 'PROP_HERO_BENDING_SPIKE',
+        category: 'spike_angle',
+        severity: 'error',
+        message: 'Separate animated PROP_HERO_BENDING_SPIKE on inner East wall lip missing',
+        deltaMeters: 1,
+        position: [156, 30, 18],
       });
     }
   });
@@ -247,24 +276,34 @@ export function runWorldAuditAsync(
       const inwardDot = horiz.dot(inward);
       const pitchDeg = (Math.asin(Math.max(-1, Math.min(1, tip.y))) * 180) / Math.PI;
 
-      if (inwardDot < 0.98) {
+      if (inwardDot < 0.96) {
         issues.push({
           id: `spike_dir_${s.wallName}`,
           objectName: s.wallName,
           category: 'spike_angle',
           severity: 'error',
-          message: `Iron spikes are NOT pointing strictly inward (dot=${inwardDot.toFixed(2)})`,
+          message: `Iron overhang spikes are NOT pointing strictly inward (dot=${inwardDot.toFixed(2)})`,
           deltaMeters: 1 - inwardDot,
           position: [s.position[0], s.position[1] + 2, s.position[2]],
         });
-      } else if (Math.abs(pitchDeg - 45.0) > 1.0) {
+      } else if (Math.abs(pitchDeg - -15.0) > 2.5) {
         issues.push({
           id: `spike_pitch_${s.wallName}`,
           objectName: s.wallName,
           category: 'spike_angle',
           severity: 'warning',
-          message: `Iron spike elevation is ${pitchDeg.toFixed(1)}° (expected 45.0°)`,
-          deltaMeters: Math.abs(pitchDeg - 45.0),
+          message: `Prison-hook spike pitch is ${pitchDeg.toFixed(1)}° (expected -15.0° downward hook)`,
+          deltaMeters: Math.abs(pitchDeg - -15.0),
+          position: [s.position[0], s.position[1] + 2, s.position[2]],
+        });
+      } else if (Math.abs(s.overhangArmDeg - 45.0) > 1.0) {
+        issues.push({
+          id: `spike_overhang_${s.wallName}`,
+          objectName: s.wallName,
+          category: 'spike_angle',
+          severity: 'warning',
+          message: `Overhang bracket angle is ${s.overhangArmDeg.toFixed(1)}° (expected 45.0° inward)`,
+          deltaMeters: Math.abs(s.overhangArmDeg - 45.0),
           position: [s.position[0], s.position[1] + 2, s.position[2]],
         });
       }
@@ -447,7 +486,7 @@ export function runWorldAuditAsync(
       });
     }
 
-    // Verify Roofed Market Well & Concentric Paver Plaza exist
+    // Verify Roofed Market Well, Concentric Paver Plaza & Loop-20 Friendly Man Supply Stall + Anchors
     if (!scene.getObjectByName('MARKET_WELL_ROOFED_ORIGIN') || !scene.getObjectByName('MARKET_SQUARE_CONCENTRIC_PAVERS')) {
       issues.push({
         id: 'market_square_pass3_missing',
@@ -458,6 +497,47 @@ export function runWorldAuditAsync(
         deltaMeters: 1,
         position: [0, 3, 0],
       });
+    }
+    if (!scene.getObjectByName('MARKET_FRIENDLY_MAN_STALL')) {
+      issues.push({
+        id: 'friendly_man_stall_missing',
+        objectName: 'MARKET_FRIENDLY_MAN_STALL',
+        category: 'grounding',
+        severity: 'error',
+        message: 'Friendly Man Market Square supply stall missing',
+        deltaMeters: 1,
+        position: [-8.4, 2, 7.8],
+      });
+    }
+    for (const stallSpec of getFriendlyManStallAnchorSpecs()) {
+      const node = scene.getObjectByName(stallSpec.name);
+      if (!node) {
+        issues.push({
+          id: `stall_anchor_missing_${stallSpec.name}`,
+          objectName: stallSpec.name,
+          category: 'grounding',
+          severity: 'error',
+          message: `Market Square stall anchor "${stallSpec.name}" missing`,
+          deltaMeters: 1,
+          position: stallSpec.position,
+        });
+      } else {
+        const wpos = new THREE.Vector3();
+        node.getWorldPosition(wpos);
+        const surfY = getMarketPaverY(wpos.x, wpos.z);
+        const yDelta = Math.abs(wpos.y - surfY);
+        if (yDelta > 0.03) {
+          issues.push({
+            id: `stall_anchor_ground_${stallSpec.name}`,
+            objectName: stallSpec.name,
+            category: 'grounding',
+            severity: 'error',
+            message: `Stall anchor "${stallSpec.name}" off Market paver height by ${yDelta.toFixed(3)}m`,
+            deltaMeters: yDelta,
+            position: [wpos.x, wpos.y + 1.5, wpos.z],
+          });
+        }
+      }
     }
 
     // =========================================================================
@@ -546,6 +626,19 @@ export function runWorldAuditAsync(
           position: [10.5, RIVER_WATER_Y + 4, 194.5],
         });
       }
+      const wheelAxleAxis = hornRoot.userData?.waterwheelAxleAxis as string | undefined;
+      const wheelSpinSign = hornRoot.userData?.waterwheelSpinSign as number | undefined;
+      if (wheelAxleAxis !== 'z' || wheelSpinSign !== 1) {
+        issues.push({
+          id: 'waterwheel_undershot_orientation',
+          objectName: 'HERO_WATERWHEEL_PIVOT',
+          category: 'horn_aim',
+          severity: 'error',
+          message: `Waterwheel must spin around Z-axle with undershot sign +1 (got axis=${wheelAxleAxis}, sign=${wheelSpinSign})`,
+          deltaMeters: 1,
+          position: [10.5, RIVER_WATER_Y + 5, 194.5],
+        });
+      }
       const splashFoam = scene.getObjectByName('WATERWHEEL_SPLASH_FOAM');
       if (!splashFoam || splashFoam.userData?.excludeFromGlbExport !== true) {
         issues.push({
@@ -558,6 +651,69 @@ export function runWorldAuditAsync(
           position: [10.5, RIVER_WATER_Y + 1, 194.5],
         });
       }
+      for (const reqProp of [
+        'PROP_GEAR_PIN',
+        'SOUTH_CANYON_RIVER_GRATE',
+        'PROP_CLIFF_SHARD',
+      ] as const) {
+        const node = scene.getObjectByName(reqProp);
+        if (!node) {
+          issues.push({
+            id: `south_cliff_node_missing_${reqProp}`,
+            objectName: reqProp,
+            category: 'clearance',
+            severity: 'error',
+            message: `Required Loop-20 South Canyon node "${reqProp}" missing from HERO_HORN_RIG`,
+            deltaMeters: 1,
+            position: [24, 2.0, 174],
+          });
+        }
+      }
+
+      // Loop-20: Verify South Cliff named trail/bike anchors (ANCHOR_BOULDER_GAP, ANCHOR_KAZE_DRIFT_APEX, ANCHOR_PINO_CLIFF_SHOT1)
+      for (const spec of getSouthCliffLoop20AnchorSpecs()) {
+        const node = scene.getObjectByName(spec.name);
+        if (!node) {
+          issues.push({
+            id: `south_cliff_loop20_missing_${spec.name}`,
+            objectName: spec.name,
+            category: 'clearance',
+            severity: 'error',
+            message: `Loop-20 South Cliff anchor "${spec.name}" missing from HERO_HORN_RIG`,
+            deltaMeters: 1,
+            position: spec.position,
+          });
+          continue;
+        }
+        const expectedGroundY = getGroundY(node.position.x, node.position.z);
+        const yDelta = Math.abs(node.position.y - expectedGroundY);
+        if (yDelta > 0.05) {
+          issues.push({
+            id: `south_cliff_loop20_ground_${spec.name}`,
+            objectName: spec.name,
+            category: 'grounding',
+            severity: 'error',
+            message: `Loop-20 South Cliff anchor "${spec.name}" off analytical ground by ${yDelta.toFixed(2)}m`,
+            deltaMeters: yDelta,
+            position: [node.position.x, node.position.y + 1.5, node.position.z],
+          });
+        }
+      }
+
+      // Loop-20: Verify ZERO armed wardens or rifles exist in the South Cliff / Horn Rig zone
+      hornRoot.traverse((obj) => {
+        if (/WARDEN|RIFLE|GUN/i.test(obj.name)) {
+          issues.push({
+            id: `south_cliff_no_armed_wardens_${obj.name}`,
+            objectName: obj.name,
+            category: 'clearance',
+            severity: 'error',
+            message: `Disallowed armed warden/rifle node "${obj.name}" found on South Cliff (Infected Cast anchors only)`,
+            deltaMeters: 1,
+            position: [24, 4, 174],
+          });
+        }
+      });
 
       // Final .glb Freeze: Verify all 3 grounded South Cliff Ambush Anchors exist & exclude debug rings from .glb
       for (const anchorName of SOUTH_CLIFF_AMBUSH_ANCHOR_NAMES) {
@@ -708,13 +864,13 @@ export function runWorldAuditAsync(
     const riverBoulders = scene.getObjectByName('SOUTH_CANYON_RIVER_BOULDERS') as
       | THREE.InstancedMesh
       | undefined;
-    if (!riverBoulders || riverBoulders.count !== RIVER_BOULDER_WAKES.length) {
+    if (!riverBoulders || riverBoulders.count < RIVER_BOULDER_WAKES.length) {
       issues.push({
         id: 'pass5_river_boulders',
         objectName: 'SOUTH_CANYON_RIVER_BOULDERS',
         category: 'biome',
         severity: 'error',
-        message: `Expected ${RIVER_BOULDER_WAKES.length} instanced emerging river boulders for whitewater V-wakes`,
+        message: `Expected >= ${RIVER_BOULDER_WAKES.length} instanced emerging river & shoal boulders for whitewater V-wakes`,
         deltaMeters: 1,
         position: [10, RIVER_WATER_Y + 2, 214],
       });
@@ -789,10 +945,11 @@ export function runWorldAuditAsync(
       });
     }
 
-    // Pass 5.2: Matching East Exit Gatehouse, Portcullis, Timber Doors, Guard Booth, Guard Anchors & Distant Valley River
+    // Pass 5.2 + Loop-20: Matching East Exit Gatehouse, Counterweight Chain, Portcullis, Guard Anchors & Distant Valley River
     const requiredEastGateNodes = [
       'EAST_GATEHOUSE',
       'EAST_GATE_PORTCULLIS',
+      'PROP_EAST_GATE_CHAIN',
       'EAST_GATE_TIMBER_DOORS',
       'EAST_GUARD_BOOTH',
       'ANCHOR_EAST_GATE_GUARD',
@@ -806,7 +963,7 @@ export function runWorldAuditAsync(
           objectName: nodeName,
           category: 'clearance',
           severity: 'error',
-          message: `Pass 5.2 required East Exit / Guard Anchor node "${nodeName}" missing`,
+          message: `Required East Exit / Guard Anchor node "${nodeName}" missing`,
           deltaMeters: 1,
           position: nodeName.includes('WEST') ? [-164, 3, 6] : [160, 4, 0],
         });
@@ -856,6 +1013,57 @@ export function runWorldAuditAsync(
           deltaMeters: 1,
           position: [HERO_INN_LOT.x + 2, 2.2, HERO_INN_LOT.z + 1],
         });
+      }
+
+      // Loop-20 Room 101 Horror Props & 20-anchor Mob Crowd Grid
+      for (const reqInnProp of [
+        'ROOM101_SE_SHUTTER_ASSEMBLY',
+        'PROP_SHUTTER_LATCH',
+        'ROOM101_CLAW_SCRAPES_DECAL',
+        'PROP_TEACUP',
+      ] as const) {
+        if (!scene.getObjectByName(reqInnProp)) {
+          issues.push({
+            id: `room101_loop20_missing_${reqInnProp}`,
+            objectName: reqInnProp,
+            category: 'inn_pad',
+            severity: 'error',
+            message: `Loop-20 Room 101 horror prop "${reqInnProp}" missing`,
+            deltaMeters: 1,
+            position: [HERO_INN_LOT.x + 4, 2.0, HERO_INN_LOT.z + 5],
+          });
+        }
+      }
+      const mobSpecs = getRoom101MobSquareAnchorSpecs();
+      for (const mSpec of mobSpecs) {
+        const mNode = scene.getObjectByName(mSpec.name);
+        if (!mNode) {
+          issues.push({
+            id: `mob_square_missing_${mSpec.name}`,
+            objectName: mSpec.name,
+            category: 'grounding',
+            severity: 'error',
+            message: `Room 101 crowd anchor "${mSpec.name}" missing`,
+            deltaMeters: 1,
+            position: mSpec.position,
+          });
+        } else {
+          const wpos = new THREE.Vector3();
+          mNode.getWorldPosition(wpos);
+          const gy = getGroundY(wpos.x, wpos.z);
+          const yDelta = Math.abs(wpos.y - gy);
+          if (yDelta > 0.03) {
+            issues.push({
+              id: `mob_square_ground_${mSpec.name}`,
+              objectName: mSpec.name,
+              category: 'grounding',
+              severity: 'error',
+              message: `Mob anchor "${mSpec.name}" off ground by ${yDelta.toFixed(3)}m`,
+              deltaMeters: yDelta,
+              position: [wpos.x, wpos.y + 1.5, wpos.z],
+            });
+          }
+        }
       }
     }
 

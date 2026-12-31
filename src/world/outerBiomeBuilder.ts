@@ -622,12 +622,18 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
       // Rolling Western Highland Hillsides
       x = -560 + rand() * 385;
       z = -255 + rand() * 485;
-    } else if (roll < 0.72) {
-      // North & South outer valley flanks framing the slate-stone fortress
-      x = -205 + rand() * 370;
-      const side = rand() < 0.54 ? -1 : 1;
-      z = side * (174 + rand() * 96);
-    } else if (roll < 0.88) {
+    } else if (roll < 0.75) {
+      // North & South outer valley flanks + South Fortress exterior perimeter framing
+      if (rand() < 0.35) {
+        const flankSide = rand() < 0.5 ? -1 : 1;
+        x = flankSide < 0 ? -152 + rand() * 102 : 56 + rand() * 98;
+        z = 168 + rand() * 14;
+      } else {
+        x = -205 + rand() * 370;
+        const side = rand() < 0.54 ? -1 : 1;
+        z = side * (174 + rand() * 96);
+      }
+    } else if (roll < 0.89) {
       // Pass 5.2 East Escape Valley woodland edges framing the sweeping sunset highway (> ±66m clear!)
       x = 190 + rand() * 460;
       const side = rand() < 0.5 ? -1 : 1;
@@ -960,18 +966,18 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
         if (p.y < minY) minY = p.y;
         if (p.y > maxY) maxY = p.y;
 
-        // Saturated rich emerald-to-sunlit-green multipliers (Rule #33: never chalky!)
+        // Slightly muted natural highland olive-emerald multipliers (Rule #33: never chalky or neon!)
         if (isTall) {
           color.setRGB(
-            0.70 + p.tint * 0.28,
-            0.86 + p.tint * 0.22,
-            0.50 + p.tint * 0.18,
+            0.66 + p.tint * 0.24,
+            0.78 + p.tint * 0.20,
+            0.47 + p.tint * 0.16,
           );
         } else {
           color.setRGB(
-            0.72 + p.tint * 0.28,
-            0.88 + p.tint * 0.22,
-            0.52 + p.tint * 0.18,
+            0.68 + p.tint * 0.24,
+            0.80 + p.tint * 0.20,
+            0.49 + p.tint * 0.16,
           );
         }
         inst.setColorAt(i, color);
@@ -1363,24 +1369,28 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
   outerBiomeGroup.add(leavesMesh);
 
   // =========================================================================
-  // 7. LUSH HIGHLAND SHRUBS (320 UNDERSTORY CLUSTERS, castShadow = false!)
+  // 7. LUSH HIGHLAND SHRUBS (380 UNDERSTORY & SOUTH WALL PERIMETER CLUSTERS, castShadow = false!)
   // =========================================================================
   const shrubPlacements: InstancePlacement[] = [];
-  const MAX_SHRUBS = 320;
+  const MAX_SHRUBS = 380;
   attempts = 0;
-  while (shrubPlacements.length < MAX_SHRUBS && attempts < 3600) {
+  while (shrubPlacements.length < MAX_SHRUBS && attempts < 4600) {
     attempts++;
     const roll = rand();
     let x = 0;
     let z = 0;
 
-    if (roll < 0.52) {
+    if (roll < 0.44) {
       x = -190 - rand() * 380;
       const side = rand() < 0.5 ? -1 : 1;
       z = getWestRoadZ(x) + side * (5.4 + Math.pow(rand(), 1.35) * 18.0);
-    } else if (roll < 0.76) {
+    } else if (roll < 0.64) {
       x = -540 + rand() * 345;
       z = -255 + rand() * 410;
+    } else if (roll < 0.80) {
+      // Scrub bushes hugging the outer South Fortress wall apron & canyon lip (away from overlook sightline!)
+      x = -135 + rand() * 270;
+      z = 160.2 + rand() * 14.5;
     } else {
       x = -210 + rand() * 430;
       const cz = getCanyonCenterZ(x);
@@ -1390,13 +1400,15 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     }
 
     const octDist = getOctagonApothemDist(x, z);
-    if (octDist < TOWN_APOTHEM + 3.5) continue;
+    if (octDist < TOWN_APOTHEM + 2.4) continue;
     if (x > -(TOWN_APOTHEM + APRON_CLEAR_WIDTH) && x < -TOWN_APOTHEM && Math.abs(z) < 42) {
       continue;
     }
     if (isInsideWestWheatField(x, z, 1.5)) continue;
     if (x < -155 && Math.abs(z - getWestRoadZ(x)) < 5.0) continue;
     if (x > 155 && Math.abs(z - getEastRoadZ(x)) < 5.0) continue;
+    // Keep South Cliff overlook pocket & horn sightline completely open
+    if (x > 26 && x < 50 && z > 163.5 && z < 174.5) continue;
     if (Math.hypot(x - 24, z - 181.5) < 18) continue;
 
     const y = getGroundY(x, z);
@@ -1436,7 +1448,7 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
     dummy.updateMatrix();
     shrubsMesh.setMatrixAt(i, dummy.matrix);
 
-    color.setRGB(0.68 + p.tint * 0.24, 0.86 + p.tint * 0.20, 0.56 + p.tint * 0.16);
+    color.setRGB(0.62 + p.tint * 0.22, 0.78 + p.tint * 0.18, 0.52 + p.tint * 0.14);
     shrubsMesh.setColorAt(i, color);
   }
   shrubsMesh.instanceMatrix.needsUpdate = true;
@@ -1485,14 +1497,16 @@ export function buildOuterBiome(materials: WorldMaterialBank): OuterBiomeBuildRe
       continue;
     }
     if (x < -158 && Math.abs(z - getWestRoadZ(x)) < 5.0) continue;
+    if (x > 25 && x < 52 && z > 163 && z < 175) continue;
     if (Math.hypot(x - 10.5, z - 194.5) < 13.5) continue;
     if (Math.hypot(x - 24.0, z - 181.5) < 16.0) continue;
 
     const y = getGroundY(x, z);
     if (y > 46.0 || y < RIVER_WATER_Y + 3.0) continue;
+    if (computeTerrainSlope(x, z) > 0.45) continue;
 
     const s = 0.85 + Math.pow(rand(), 1.4) * 2.7;
-    const finalY = y - s * 0.28;
+    const finalY = y - s * 0.45;
 
     boulderPlacements.push({
       x,

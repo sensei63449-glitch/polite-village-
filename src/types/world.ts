@@ -2,7 +2,15 @@ export type RenderMode = 'smooth' | 'ultra';
 
 export type CameraMode = 'fly' | 'walk';
 
-export type TimeOfDayPreset = 'sunlit' | 'overcast' | 'dusk' | 'night' | 'sunset';
+export type TimeOfDayPreset =
+  | 'sunset'
+  | 'night_1'
+  | 'day'
+  | 'full_moon'
+  | 'red_eye'
+  | 'dawn';
+
+export type TeacupRippleMode = 'pulse' | 'normal' | 'stutter' | 'stop';
 
 export type ShutterState = 'open' | 'slammed';
 
@@ -296,16 +304,56 @@ export const TELEPORT_BOOKMARKS: TeleportBookmark[] = [
   },
   {
     id: 'wall_spikes',
-    label: '45° Wall Spikes',
-    description: '30m battlement parapet with massive 4.0m barbed iron prison spikes overlooking <15m town roofs',
-    position: [-138, 33.8, -58],
-    lookAt: [-40, 16, 0],
+    label: 'Inward Wall Spikes',
+    description: '30m inner parapet overhang brackets (#1A1D21) with 45° inward, -15° downward prison-hook spikes & West Gate climb-scrapes',
+    position: [-144, 29.2, -16],
+    lookAt: [-152, 29.8, 0],
     preferredMode: 'fly',
+  },
+  {
+    id: 'east_bending_spike',
+    label: 'East Bending Spike',
+    description: 'Close-up of PROP_HERO_BENDING_SPIKE on the inner East 30m wall lip that bends smoothly outward over 1.0s',
+    position: [147.8, 29.8, 13.5],
+    lookAt: [152.0, 30.1, 18.0],
+    preferredMode: 'fly',
+  },
+  {
+    id: 'market_supply_stall',
+    label: "Friendly Man's Stall",
+    description: 'Market Square timber supply stall stocked with bread & water jugs (ANCHOR_MAN_STALL / ANCHOR_PINO_STALL)',
+    position: [-15.2, 2.4, 12.6],
+    lookAt: [-8.8, 1.4, 7.6],
+    preferredMode: 'walk',
+  },
+  {
+    id: 'room101_window_mob',
+    label: 'Room 101 Window & Mob',
+    description: 'South-East slatted shutter, PROP_SHUTTER_LATCH, claw scrapes, bedside PROP_TEACUP & 20-anchor mob square',
+    position: [-60.5, 2.6, 57.5],
+    lookAt: [-63.8, 1.9, 48.9],
+    preferredMode: 'walk',
+  },
+  {
+    id: 'boulder_bike_gap',
+    label: 'South Boulder Bike Gap',
+    description: 'Landslide blockade on South wagon road with the single ~1.8m cliffside bike gap (ANCHOR_BOULDER_GAP) onto the South Cliff ledge',
+    position: [-10.2, 3.8, 158.0],
+    lookAt: [-12.5, 0.8, 174.0],
+    preferredMode: 'fly',
+  },
+  {
+    id: 'east_gate_counterweight',
+    label: 'East Gate Counterweight',
+    description: 'Half-open EAST_GATE_PORTCULLIS (~2.1m Kaze slide clearance) suspended by PROP_EAST_GATE_CHAIN before counterweight slam',
+    position: [142.0, 2.8, 3.8],
+    lookAt: [159.0, 3.6, 0.0],
+    preferredMode: 'walk',
   },
   {
     id: 'east_escape_vista',
     label: 'East Escape Vista',
-    description: 'Cinema-grade view through the open East Gatehouse down the sweeping highway toward foothills, valley river & 8° sunset saddle',
+    description: 'Cinema-grade view through the half-open East Gatehouse down the sweeping highway toward foothills & 8° golden East dawn sunrise',
     position: [146.5, 3.6, 0.5],
     lookAt: [440, 15.5, 1.5],
     preferredMode: 'fly',

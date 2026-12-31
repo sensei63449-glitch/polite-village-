@@ -26,6 +26,16 @@ export interface FortressBuildResult {
   fortressGroup: THREE.Group;
   lanternLights: THREE.PointLight[];
   setEastGateOpenFactor: (open01: number) => void;
+  setEastGateSlamProgress: (progress01: number) => void;
+  triggerEastGateSlam: () => void;
+  resetEastGate: () => void;
+  isEastGateSlammed: () => boolean;
+  getEastGateClearHeightM: () => number;
+  triggerHeroSpikeBend: () => void;
+  setHeroSpikeBend: (bend01: number) => void;
+  resetHeroSpikeBend: () => void;
+  getHeroSpikeBend: () => number;
+  update: (dt: number) => void;
 }
 
 export interface SpikeAuditSample {
@@ -33,7 +43,15 @@ export interface SpikeAuditSample {
   position: [number, number, number];
   tipVector: [number, number, number];
   inwardTargetDir: [number, number, number];
+  overhangArmDeg: number;
+  pitchDeg: number;
+  spikeLengthM: number;
 }
+
+export const EAST_GATE_HALF_OPEN_CLEAR_Y = 2.22;
+export const HERO_OVERHANG_SPIKE_LEN = 2.45;
+export const HERO_OVERHANG_PITCH_DEG = -15;
+export const HERO_OVERHANG_INWARD_DEG = 45;
 
 function normalizeGeometry(raw: THREE.BufferGeometry): THREE.BufferGeometry {
   const g = raw.index ? raw.toNonIndexed() : raw.clone();
@@ -110,82 +128,387 @@ class MaterialBucketMerger {
 }
 
 /**
- * Builds a single thick, lethal 4.0m forged-iron palisade spear geometry:
- * - Bolted square forged-iron wall mounting collar at base (y = 0..0.42m)
- * - Thick square-section tapered iron shaft (0.21m base -> razor pyramidal tip at y = 4.0m)
- * - Two staggered pairs of angled jagged side barbs (y = 2.35m & y = 3.05m)
- * Pivoted cleanly at base y = 0 pointing strictly along +Y so quaternion alignment to 45° inward is exact!
+ * Loop-20 Heavy Blackened Wrought-Iron Overhang Bracket + Downward Prison-Hook Spike:
+ * - Mounted at the inner 30m parapet lip with local +Z pointing strictly INWARD toward town (0,0,0)
+ *   and local +Y pointing world UP.
+ * - Heavy bolted wall plate + 45° inward cantilevered overhang bracket arm + diagonal steel gusset.
+ * - 2.2m–2.6m (base 2.45m) forged iron spike angled 45° inward with a -15° downward prison-hook pitch
+ *   and backward-swept barbs so escape climbers cannot grip or vault over the lip.
  */
-function buildMassiveBarbedSpearGeometry(length: number): THREE.BufferGeometry {
+function buildPrisonOverhangSpikeGeometry(length = HERO_OVERHANG_SPIKE_LEN): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const mat = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const euler = new THREE.Euler();
 
-  // 1. Heavy bolted forged-iron wall mounting bracket plate, beveled flange & riveted socket collar at y = 0..0.48m
-  const bracketPlate = new THREE.BoxGeometry(0.52, 0.24, 0.52);
-  mat.makeTranslation(0, 0.08, 0);
-  parts.push(normalizeGeometry(bracketPlate).applyMatrix4(mat));
-  bracketPlate.dispose();
+  // 1. Heavy bolted wrought-iron wall-lip mounting plate & 4 square forged bolts
+  const backPlate = new THREE.BoxGeometry(0.46, 0.78, 0.14);
+  mat.makeTranslation(0, -0.05, 0.04);
+  parts.push(normalizeGeometry(backPlate).applyMatrix4(mat));
+  backPlate.dispose();
 
-  for (const rx of [-0.18, 0.18]) {
-    for (const rz of [-0.18, 0.18]) {
-      const boltHead = new THREE.BoxGeometry(0.08, 0.10, 0.08);
-      mat.makeTranslation(rx, 0.21, rz);
-      parts.push(normalizeGeometry(boltHead).applyMatrix4(mat));
-      boltHead.dispose();
+  for (const bx of [-0.15, 0.15]) {
+    for (const by of [-0.28, 0.18]) {
+      const bolt = new THREE.BoxGeometry(0.08, 0.08, 0.09);
+      mat.makeTranslation(bx, by, 0.13);
+      parts.push(normalizeGeometry(bolt).applyMatrix4(mat));
+      bolt.dispose();
     }
   }
 
-  const socketCollar = new THREE.CylinderGeometry(0.17, 0.23, 0.50, 6);
-  mat.makeTranslation(0, 0.26, 0);
-  parts.push(normalizeGeometry(socketCollar).applyMatrix4(mat));
-  socketCollar.dispose();
+  // 2. Cantilevered 45° inward overhang bracket arm + lower diagonal gusset strut
+  const armLen = 0.88;
+  const armGeo = new THREE.BoxGeometry(0.18, 0.16, armLen);
+  euler.set(-Math.PI * 0.25, 0, 0); // +Z tilted 45° upward-inward from lip
+  q.setFromEuler(euler);
+  const armMidZ = Math.cos(Math.PI * 0.25) * (armLen * 0.5) + 0.05;
+  const armMidY = Math.sin(Math.PI * 0.25) * (armLen * 0.5) + 0.08;
+  mat.compose(new THREE.Vector3(0, armMidY, armMidZ), q, new THREE.Vector3(1, 1, 1));
+  parts.push(normalizeGeometry(armGeo).applyMatrix4(mat));
+  armGeo.dispose();
 
-  // 2. Thick square-section tapered forged-iron palisade shaft (y = 0.2..length - 0.85)
-  const shaftLen = length - 0.85;
-  const shaft = new THREE.CylinderGeometry(0.085, 0.145, shaftLen, 4);
-  mat.makeRotationY(Math.PI * 0.25);
-  mat.setPosition(0, 0.18 + shaftLen * 0.5, 0);
+  const gussetGeo = new THREE.BoxGeometry(0.11, 0.11, 0.72);
+  euler.set(-0.88, 0, 0);
+  q.setFromEuler(euler);
+  mat.compose(new THREE.Vector3(0, 0.04, 0.34), q, new THREE.Vector3(1, 1, 1));
+  parts.push(normalizeGeometry(gussetGeo).applyMatrix4(mat));
+  gussetGeo.dispose();
+
+  // Elbow socket collar at the end of the 45° overhang arm
+  const elbowZ = Math.cos(Math.PI * 0.25) * armLen + 0.04;
+  const elbowY = Math.sin(Math.PI * 0.25) * armLen + 0.08;
+  const elbowCollar = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+  mat.makeTranslation(0, elbowY, elbowZ);
+  parts.push(normalizeGeometry(elbowCollar).applyMatrix4(mat));
+  elbowCollar.dispose();
+
+  // 3. Main 2.45m tapered square-section spike pointing inward (+Z) with -15° downward prison-hook pitch
+  const pitchRad = THREE.MathUtils.degToRad(HERO_OVERHANG_PITCH_DEG); // -15° downward
+  const dirZ = Math.cos(pitchRad);
+  const dirY = Math.sin(pitchRad); // negative -> pitches downward!
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const spikeDir = new THREE.Vector3(0, dirY, dirZ).normalize();
+  const qSpike = new THREE.Quaternion().setFromUnitVectors(upVec, spikeDir);
+
+  const shaftLen = length - 0.68;
+  const shaft = new THREE.CylinderGeometry(0.055, 0.105, shaftLen, 4);
+  const shaftMid = shaftLen * 0.5;
+  const qShaftSpin = new THREE.Quaternion().setFromAxisAngle(upVec, Math.PI * 0.25);
+  const qShaft = qSpike.clone().multiply(qShaftSpin);
+  mat.compose(
+    new THREE.Vector3(0, elbowY + dirY * shaftMid, elbowZ + dirZ * shaftMid),
+    qShaft,
+    new THREE.Vector3(1, 1, 1),
+  );
   parts.push(normalizeGeometry(shaft).applyMatrix4(mat));
   shaft.dispose();
 
-  // 3. Long aggressive faceted pyramidal spearhead blade (y = length - 0.90..length)
-  const bladeH = 1.02;
-  const blade = new THREE.ConeGeometry(0.165, bladeH, 4);
-  mat.makeRotationY(Math.PI * 0.25);
-  mat.setPosition(0, length - bladeH * 0.5, 0);
+  // 4. Forged collar ring + hooked downward spearhead tip (curves an extra -18° downward for brutal prison-hook profile)
+  const collarDist = shaftLen - 0.04;
+  const collar = new THREE.BoxGeometry(0.18, 0.11, 0.18);
+  mat.compose(
+    new THREE.Vector3(0, elbowY + dirY * collarDist, elbowZ + dirZ * collarDist),
+    qSpike,
+    new THREE.Vector3(1, 1, 1),
+  );
+  parts.push(normalizeGeometry(collar).applyMatrix4(mat));
+  collar.dispose();
+
+  const tipDir = new THREE.Vector3(
+    0,
+    Math.sin(pitchRad - THREE.MathUtils.degToRad(16)),
+    Math.cos(pitchRad - THREE.MathUtils.degToRad(16)),
+  ).normalize();
+  const qTip = new THREE.Quaternion().setFromUnitVectors(upVec, tipDir).multiply(qShaftSpin);
+  const bladeH = 0.72;
+  const blade = new THREE.ConeGeometry(0.115, bladeH, 4);
+  mat.compose(
+    new THREE.Vector3(
+      0,
+      elbowY + dirY * shaftLen + tipDir.y * (bladeH * 0.45),
+      elbowZ + dirZ * shaftLen + tipDir.z * (bladeH * 0.45),
+    ),
+    qTip,
+    new THREE.Vector3(1, 1, 1),
+  );
   parts.push(normalizeGeometry(blade).applyMatrix4(mat));
   blade.dispose();
 
-  // 4. Forged iron collar ring beneath the spearhead
-  const collarRing = new THREE.BoxGeometry(0.26, 0.14, 0.26);
-  mat.makeTranslation(0, length - 0.98, 0);
-  parts.push(normalizeGeometry(collarRing).applyMatrix4(mat));
-  collarRing.dispose();
-
-  // 5. Two pairs of brutal backward-swept jagged side barbs so the spikes look unmistakably lethal!
-  const barbSpecs: Array<{ y: number; rotY: number; len: number }> = [
-    { y: length - 1.18, rotY: 0, len: 0.58 },
-    { y: length - 1.18, rotY: Math.PI, len: 0.58 },
-    { y: length - 1.88, rotY: Math.PI * 0.5, len: 0.52 },
-    { y: length - 1.88, rotY: Math.PI * 1.5, len: 0.52 },
+  // 5. Twin downward-hooked prison barbs along the underside & flanks
+  const barbOffsets: Array<{ dist: number; sideX: number; dropY: number; len: number }> = [
+    { dist: length * 0.48, sideX: 0.11, dropY: -0.04, len: 0.36 },
+    { dist: length * 0.48, sideX: -0.11, dropY: -0.04, len: 0.36 },
+    { dist: length * 0.70, sideX: 0.0, dropY: -0.12, len: 0.40 },
   ];
-  for (const b of barbSpecs) {
-    const barb = new THREE.ConeGeometry(0.075, b.len, 4);
-    // Point barb downward-and-outward at 42° off the spear shaft
-    euler.set(0, b.rotY, Math.PI - 0.72);
-    q.setFromEuler(euler);
-    const outX = Math.cos(b.rotY) * 0.19;
-    const outZ = -Math.sin(b.rotY) * 0.19;
-    mat.compose(new THREE.Vector3(outX, b.y, outZ), q, new THREE.Vector3(1, 1, 1));
+  for (const b of barbOffsets) {
+    const barb = new THREE.ConeGeometry(0.048, b.len, 4);
+    const barbDir = new THREE.Vector3(b.sideX * 2.2, -0.78, -0.58).normalize();
+    const qBarb = new THREE.Quaternion().setFromUnitVectors(upVec, barbDir);
+    mat.compose(
+      new THREE.Vector3(
+        b.sideX,
+        elbowY + dirY * b.dist + b.dropY,
+        elbowZ + dirZ * b.dist,
+      ),
+      qBarb,
+      new THREE.Vector3(1, 1, 1),
+    );
     parts.push(normalizeGeometry(barb).applyMatrix4(mat));
     barb.dispose();
   }
 
   const merged = mergeGeometries(parts, false);
   for (const p of parts) p.dispose();
-  return merged ?? new THREE.ConeGeometry(0.16, length, 4);
+  return merged ?? new THREE.ConeGeometry(0.11, length, 4);
+}
+
+/**
+ * Generates a pale stone climb-scrape decal CanvasTexture (boot & desperate finger/iron gouges
+ * scoring the dark inner West Gate stone directly beneath the prison overhang spikes).
+ */
+function buildClimbScrapeDecalTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Seeded deterministic PRNG for repeatable pale limestone scrape gouges
+  let s = 204891;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  // Pale chalky stone dust blotches along climbing lanes
+  for (let i = 0; i < 42; i++) {
+    const cx = 48 + rand() * (w - 96);
+    const cy = 40 + rand() * (h - 80);
+    const rx = 8 + rand() * 24;
+    const ry = 22 + rand() * 64;
+    const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, Math.max(rx, ry));
+    grad.addColorStop(0, `rgba(214, 210, 198, ${(0.12 + rand() * 0.16).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(214, 210, 198, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, (rand() - 0.5) * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Clusters of sharp downward/diagonal pale scrape gouges (chipped mortar + scratched stone)
+  for (let c = 0; c < 18; c++) {
+    const baseX = 36 + rand() * (w - 72);
+    const baseY = 30 + rand() * (h * 0.62);
+    const prongs = 3 + Math.floor(rand() * 3);
+    const tilt = (rand() - 0.5) * 28;
+    const len = 75 + rand() * 145;
+    for (let p = 0; p < prongs; p++) {
+      const px = baseX + (p - prongs * 0.5) * (6 + rand() * 5);
+      const py = baseY + (rand() - 0.5) * 14;
+      const alpha = 0.35 + rand() * 0.42;
+      ctx.strokeStyle = `rgba(226, 222, 212, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.6 + rand() * 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.quadraticCurveTo(
+        px + tilt * 0.5 + (rand() - 0.5) * 12,
+        py + len * 0.52,
+        px + tilt + (rand() - 0.5) * 10,
+        py + len,
+      );
+      ctx.stroke();
+
+      // Subtle dark undercut shadow beside each pale stone gouge
+      ctx.strokeStyle = `rgba(28, 26, 24, ${(alpha * 0.35).toFixed(3)})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(px + 2.2, py + 1.5);
+      ctx.lineTo(px + tilt + 2.2, py + len + 1.5);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds the standalone animated/morphable Hero Bending Spike (`PROP_HERO_BENDING_SPIKE`)
+ * mounted on the inner East 30m fortress wall lip.
+ * Calling `setBend(t01)` bends the 3 articulated forged-iron segments smoothly outward over 1.0s
+ * for the finale close-up shot while staying 100% Blender `.glb` export compatible!
+ */
+function buildHeroBendingSpike(
+  materials: WorldMaterialBank,
+  worldPos: THREE.Vector3,
+  inwardYawRad: number,
+): {
+  group: THREE.Group;
+  setBend: (bend01: number) => void;
+} {
+  const root = new THREE.Group();
+  root.name = 'PROP_HERO_BENDING_SPIKE';
+  root.position.copy(worldPos);
+  root.rotation.y = inwardYawRad; // local +Z points strictly inward toward town (-X on East wall)
+
+  // 1. Fixed bolted wall plate + 45° overhang bracket arm
+  const bracketGroup = new THREE.Group();
+  bracketGroup.name = 'HERO_SPIKE_BRACKET';
+  const bracketParts: THREE.BufferGeometry[] = [];
+  const mat = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+
+  const backPlate = new THREE.BoxGeometry(0.48, 0.82, 0.16);
+  mat.makeTranslation(0, -0.05, 0.04);
+  bracketParts.push(normalizeGeometry(backPlate).applyMatrix4(mat));
+  backPlate.dispose();
+
+  for (const bx of [-0.15, 0.15]) {
+    for (const by of [-0.28, 0.18]) {
+      const bolt = new THREE.BoxGeometry(0.085, 0.085, 0.10);
+      mat.makeTranslation(bx, by, 0.14);
+      bracketParts.push(normalizeGeometry(bolt).applyMatrix4(mat));
+      bolt.dispose();
+    }
+  }
+
+  const armLen = 0.88;
+  const armGeo = new THREE.BoxGeometry(0.20, 0.18, armLen);
+  euler.set(-Math.PI * 0.25, 0, 0);
+  q.setFromEuler(euler);
+  const armMidZ = Math.cos(Math.PI * 0.25) * (armLen * 0.5) + 0.05;
+  const armMidY = Math.sin(Math.PI * 0.25) * (armLen * 0.5) + 0.08;
+  mat.compose(new THREE.Vector3(0, armMidY, armMidZ), q, new THREE.Vector3(1, 1, 1));
+  bracketParts.push(normalizeGeometry(armGeo).applyMatrix4(mat));
+  armGeo.dispose();
+
+  const gussetGeo = new THREE.BoxGeometry(0.12, 0.12, 0.74);
+  euler.set(-0.88, 0, 0);
+  q.setFromEuler(euler);
+  mat.compose(new THREE.Vector3(0, 0.04, 0.34), q, new THREE.Vector3(1, 1, 1));
+  bracketParts.push(normalizeGeometry(gussetGeo).applyMatrix4(mat));
+  gussetGeo.dispose();
+
+  const elbowZ = Math.cos(Math.PI * 0.25) * armLen + 0.04;
+  const elbowY = Math.sin(Math.PI * 0.25) * armLen + 0.08;
+  const elbowCollar = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+  mat.makeTranslation(0, elbowY, elbowZ);
+  bracketParts.push(normalizeGeometry(elbowCollar).applyMatrix4(mat));
+  elbowCollar.dispose();
+
+  const mergedBracket = mergeGeometries(bracketParts, false)!;
+  for (const p of bracketParts) p.dispose();
+  const bracketMesh = new THREE.Mesh(mergedBracket, materials.wroughtIronOverhang);
+  bracketMesh.name = 'HERO_SPIKE_BRACKET_MESH';
+  bracketMesh.castShadow = true;
+  bracketMesh.receiveShadow = true;
+  bracketGroup.add(bracketMesh);
+  root.add(bracketGroup);
+
+  // 2. Three articulated bending spike segments pivoted at the elbow collar
+  // Base pose: local +Z angled -15° downward inward -> rotation.x = +15° tilts +Z downward (-Y)!
+  const basePitchX = THREE.MathUtils.degToRad(15);
+
+  const seg0Pivot = new THREE.Group();
+  seg0Pivot.name = 'HERO_SPIKE_SEG_0';
+  seg0Pivot.position.set(0, elbowY, elbowZ);
+  seg0Pivot.rotation.x = basePitchX;
+  root.add(seg0Pivot);
+
+  const s0Len = 0.86;
+  const s0Geo = new THREE.CylinderGeometry(0.088, 0.112, s0Len, 4);
+  s0Geo.rotateY(Math.PI * 0.25);
+  s0Geo.rotateX(Math.PI * 0.5); // align cylinder axis along +Z
+  s0Geo.translate(0, 0, s0Len * 0.5);
+  const s0Mesh = new THREE.Mesh(s0Geo, materials.wroughtIronOverhang);
+  s0Mesh.castShadow = true;
+  s0Mesh.receiveShadow = true;
+  seg0Pivot.add(s0Mesh);
+
+  const seg1Pivot = new THREE.Group();
+  seg1Pivot.name = 'HERO_SPIKE_SEG_1';
+  seg1Pivot.position.set(0, 0, s0Len - 0.04);
+  seg0Pivot.add(seg1Pivot);
+
+  const s1Len = 0.86;
+  const s1Geo = new THREE.CylinderGeometry(0.064, 0.088, s1Len, 4);
+  s1Geo.rotateY(Math.PI * 0.25);
+  s1Geo.rotateX(Math.PI * 0.5);
+  s1Geo.translate(0, 0, s1Len * 0.5);
+  const s1Mesh = new THREE.Mesh(s1Geo, materials.wroughtIronOverhang);
+  s1Mesh.castShadow = true;
+  s1Mesh.receiveShadow = true;
+  seg1Pivot.add(s1Mesh);
+
+  // Mid forged iron barbs on seg1
+  for (const sx of [-0.11, 0.11]) {
+    const barb = new THREE.Mesh(
+      new THREE.ConeGeometry(0.048, 0.36, 4),
+      materials.wroughtIronOverhang,
+    );
+    barb.position.set(sx, -0.04, 0.34);
+    barb.rotation.set(-2.2, 0, sx > 0 ? -0.45 : 0.45);
+    barb.castShadow = true;
+    seg1Pivot.add(barb);
+  }
+
+  const seg2Pivot = new THREE.Group();
+  seg2Pivot.name = 'HERO_SPIKE_SEG_2';
+  seg2Pivot.position.set(0, 0, s1Len - 0.04);
+  seg1Pivot.add(seg2Pivot);
+
+  // Live grip target node moving directly with the articulated bending steel shaft (queried by getPropTarget!)
+  const gripNode = new THREE.Group();
+  gripNode.name = 'HERO_SPIKE_GRIP_NODE';
+  gripNode.position.set(0, 0, s1Len * 0.65);
+  seg1Pivot.add(gripNode);
+
+  const tipParts: THREE.BufferGeometry[] = [];
+  const tipCollar = new THREE.BoxGeometry(0.18, 0.18, 0.12);
+  mat.makeTranslation(0, 0, 0.04);
+  tipParts.push(normalizeGeometry(tipCollar).applyMatrix4(mat));
+  tipCollar.dispose();
+
+  const bladeLen = 0.78;
+  const bladeGeo = new THREE.ConeGeometry(0.118, bladeLen, 4);
+  bladeGeo.rotateY(Math.PI * 0.25);
+  bladeGeo.rotateX(Math.PI * 0.5 + THREE.MathUtils.degToRad(14));
+  bladeGeo.translate(0, -0.08, bladeLen * 0.48);
+  tipParts.push(normalizeGeometry(bladeGeo));
+  bladeGeo.dispose();
+
+  const underBarb = new THREE.ConeGeometry(0.05, 0.38, 4);
+  underBarb.rotateX(-2.25);
+  underBarb.translate(0, -0.14, 0.18);
+  tipParts.push(normalizeGeometry(underBarb));
+  underBarb.dispose();
+
+  const mergedTip = mergeGeometries(tipParts, false)!;
+  for (const p of tipParts) p.dispose();
+  const s2Mesh = new THREE.Mesh(mergedTip, materials.wroughtIronOverhang);
+  s2Mesh.castShadow = true;
+  s2Mesh.receiveShadow = true;
+  seg2Pivot.add(s2Mesh);
+
+  const setBend = (bend01: number): void => {
+    const t = Math.max(0, Math.min(1, bend01));
+    // Smooth cubic ease-in-out steel yield bending progressively OUTWARD (-X rotation pitches +Z upward & backward over outer parapet!)
+    const e = t * t * (3 - 2 * t);
+    seg0Pivot.rotation.x = basePitchX - e * THREE.MathUtils.degToRad(36);
+    seg1Pivot.rotation.x = -e * THREE.MathUtils.degToRad(44);
+    seg2Pivot.rotation.x = -e * THREE.MathUtils.degToRad(48);
+    root.userData.bendProgress = t;
+  };
+  setBend(0);
+
+  return { group: root, setBend };
 }
 
 function addWallLanternToMerger(
@@ -660,6 +983,12 @@ function buildEastExitGate(
 ): {
   eastGateGroup: THREE.Group;
   setEastGateOpenFactor: (open01: number) => void;
+  setEastGateSlamProgress: (progress01: number) => void;
+  triggerEastGateSlam: () => void;
+  resetEastGate: () => void;
+  isEastGateSlammed: () => boolean;
+  getEastGateClearHeightM: () => number;
+  updateEastGate: (dt: number) => void;
 } {
   const eastGateGroup = new THREE.Group();
   eastGateGroup.name = 'EAST_GATEHOUSE';
@@ -932,25 +1261,336 @@ function buildEastExitGate(
     lanternLights,
   );
 
+  // 2b. Loop-20 Overhead Rusted Counterweight Chain (`PROP_EAST_GATE_CHAIN`), Pulley Sheaves & Slam Dust Burst
+  const chainGroup = new THREE.Group();
+  chainGroup.name = 'PROP_EAST_GATE_CHAIN';
+  eastGateGroup.add(chainGroup);
+
+  const buildChainSegment = (
+    name: string,
+    x: number,
+    yStart: number,
+    yEnd: number,
+    zStart: number,
+    zEnd: number,
+  ): THREE.Group => {
+    const g = new THREE.Group();
+    g.name = name;
+    const segParts: THREE.BufferGeometry[] = [];
+    const dx = 0;
+    const dy = yEnd - yStart;
+    const dz = zEnd - zStart;
+    const totalLen = Math.hypot(dx, dy, dz);
+    const linkStep = 0.24;
+    const linkCount = Math.max(3, Math.floor(totalLen / linkStep));
+    const linkGeo = new THREE.TorusGeometry(0.105, 0.032, 6, 10);
+    const dir = new THREE.Vector3(dx, dy, dz).normalize();
+    const qBase = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i <= linkCount; i++) {
+      const frac = i / linkCount;
+      const lx = x;
+      const ly = yStart + dy * frac;
+      const lz = zStart + dz * frac;
+      const qTwist = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        (i % 2) * (Math.PI * 0.5),
+      );
+      m4.compose(
+        new THREE.Vector3(lx, ly, lz),
+        qBase.clone().multiply(qTwist),
+        new THREE.Vector3(0.85, 1.35, 0.85),
+      );
+      segParts.push(normalizeGeometry(linkGeo).applyMatrix4(m4));
+    }
+    linkGeo.dispose();
+    const merged = mergeGeometries(segParts, false)!;
+    for (const p of segParts) p.dispose();
+    const mesh = new THREE.Mesh(merged, materials.rustedIron);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    g.add(mesh);
+    return g;
+  };
+
+  // Overhead iron pulley sheaves mounted beneath the inner East arch lip (visible from approach & inside courtyard!)
+  const pulleyX = innerFaceX + 0.55;
+  const pulleyTemp = new THREE.Group();
+  for (const pz of [0.0, -4.85]) {
+    const wheel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.24, 14),
+      materials.castIronDark,
+    );
+    wheel.position.set(pulleyX, 7.65, pz);
+    wheel.rotation.z = Math.PI * 0.5;
+    pulleyTemp.add(wheel);
+
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 0.92, 0.62),
+      materials.rustedIron,
+    );
+    housing.position.set(pulleyX, 7.95, pz);
+    pulleyTemp.add(housing);
+  }
+  // Horizontal iron spreader bar bridging from pulleyX to portX above the portcullis
+  const spreaderBar = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.abs(portX - pulleyX) + 0.6, 0.22, 0.24),
+    materials.rustedIron,
+  );
+  spreaderBar.position.set((pulleyX + portX) * 0.5, 7.65, 0);
+  pulleyTemp.add(spreaderBar);
+  fortressMerger.addMeshParts(pulleyTemp);
+
+  // Upper horizontal + portcullis-lift chain half (snaps away on triggerEastGateSlam)
+  const chainUpper = new THREE.Group();
+  chainUpper.name = 'EAST_CHAIN_UPPER';
+  chainUpper.add(buildChainSegment('CHAIN_LIFT_DROP', portX, 7.15 + EAST_GATE_HALF_OPEN_CLEAR_Y, 10.6, 0, 0));
+  chainUpper.add(buildChainSegment('CHAIN_SPAN_TOP', pulleyX, 7.65, 7.65, 0, -4.85));
+  chainGroup.add(chainUpper);
+
+  // Lower vertical counterweight chain & heavy iron-bound stone counterweight beside North gate pier (z = -4.85)
+  const chainLower = new THREE.Group();
+  chainLower.name = 'EAST_CHAIN_LOWER';
+  chainLower.add(buildChainSegment('CHAIN_COUNTERWEIGHT_DROP', pulleyX, 3.65, 7.65, -4.85, -4.85));
+
+  const cwTemp = new THREE.Group();
+  const cwStone = new THREE.Mesh(
+    new RoundedBoxGeometry(0.76, 1.35, 0.76, 2, 0.05),
+    materials.fortressStoneDark,
+  );
+  cwStone.position.set(pulleyX, 2.95, -4.85);
+  cwTemp.add(cwStone);
+  for (const by of [2.52, 3.38]) {
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.82, 0.12, 0.82),
+      materials.rustedIron,
+    );
+    strap.position.set(pulleyX, by, -4.85);
+    cwTemp.add(strap);
+  }
+  const cwRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.18, 0.045, 6, 10),
+    materials.rustedIron,
+  );
+  cwRing.position.set(pulleyX, 3.72, -4.85);
+  cwTemp.add(cwRing);
+  const cwMerger = new MaterialBucketMerger();
+  cwMerger.addMeshParts(cwTemp);
+  cwMerger.flushInto(chainLower, 'EAST_GATE_COUNTERWEIGHT', true, true);
+  chainGroup.add(chainLower);
+
+  // Slam impact dust burst puffs — soft radial-feathered billowing dust sprites (excludeFromGlbExport = true!)
+  const dustBurstGroup = new THREE.Group();
+  dustBurstGroup.name = 'EAST_GATE_SLAM_DUST';
+  dustBurstGroup.visible = false;
+  dustBurstGroup.userData.excludeFromGlbExport = true;
+  const dustCanvas = document.createElement('canvas');
+  dustCanvas.width = 128;
+  dustCanvas.height = 128;
+  const dCtx = dustCanvas.getContext('2d')!;
+  dCtx.clearRect(0, 0, 128, 128);
+  const blobs: Array<[number, number, number, number]> = [
+    [64, 66, 56, 0.55],
+    [46, 56, 38, 0.42],
+    [82, 58, 36, 0.40],
+    [62, 46, 34, 0.36],
+  ];
+  for (const [bx, by, br, ba] of blobs) {
+    const grad = dCtx.createRadialGradient(bx, by, br * 0.08, bx, by, br);
+    grad.addColorStop(0, `rgba(182, 170, 152, ${ba})`);
+    grad.addColorStop(0.55, `rgba(148, 138, 122, ${ba * 0.55})`);
+    grad.addColorStop(1, 'rgba(130, 120, 108, 0)');
+    dCtx.fillStyle = grad;
+    dCtx.beginPath();
+    dCtx.arc(bx, by, br, 0, Math.PI * 2);
+    dCtx.fill();
+  }
+  const dustTex = new THREE.CanvasTexture(dustCanvas);
+  dustTex.colorSpace = THREE.SRGBColorSpace;
+  const dustMat = new THREE.SpriteMaterial({
+    map: dustTex,
+    color: new THREE.Color('#c8bea9'),
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+  });
+  interface DustPuff {
+    sprite: THREE.Sprite;
+    vx: number;
+    vy: number;
+    vz: number;
+    baseZ: number;
+    baseScale: number;
+  }
+  const dustPuffs: DustPuff[] = [];
+  for (let i = 0; i < 20; i++) {
+    const frac = i / 19;
+    const pz = -5.1 + frac * 10.2;
+    const puff = new THREE.Sprite(dustMat);
+    puff.position.set(portX, 0.35, pz);
+    puff.userData.excludeFromGlbExport = true;
+    dustBurstGroup.add(puff);
+    const sideSign = i % 2 === 0 ? -1 : 1;
+    dustPuffs.push({
+      sprite: puff,
+      vx: sideSign * (2.4 + (i % 4) * 0.72),
+      vy: 1.35 + (i % 3) * 0.52,
+      vz: ((i % 5) - 2) * 0.52,
+      baseZ: pz,
+      baseScale: 1.55 + (i % 3) * 0.48,
+    });
+  }
+  eastGateGroup.add(dustBurstGroup);
+
   // 6. Permanent Grounded Gate Guard Marker beside East Gate archway facing incoming travelers (-X)
   eastGateGroup.add(
     buildGateGuardAnchor('ANCHOR_EAST_GATE_GUARD', materials, innerFaceX - 3.6, -5.8, -Math.PI * 0.5),
   );
 
+  // East Gatehouse slam state machine: default half-open (~2.14m clear slide height above road crown)
+  let gateSlamState: 'half_open' | 'falling' | 'slammed' = 'half_open';
+  let portcullisY = EAST_GATE_HALF_OPEN_CLEAR_Y;
+  let portcullisVelY = 0;
+  let dustTimer = -1;
+  let chainSnapTimer = 0;
+
   const setEastGateOpenFactor = (open01: number): void => {
     const f = Math.max(0, Math.min(1, open01));
-    // Lift iron portcullis cleanly into the upper gatehouse vault when open
-    eastPortcullis.position.y = f * 6.35;
-    // Swing double timber doors WIDE OPEN outward into the gate tunnel walls (+X side)
-    // doorNorth extends +Z from hinge -> rotating -1.52 rad swings it toward +X (into tunnel)
-    // doorSouth extends -Z from hinge -> rotating +1.52 rad swings it toward +X (into tunnel)
-    doorNorth.rotation.y = -f * 1.52;
-    doorSouth.rotation.y = f * 1.52;
+    gateSlamState = f <= 0.01 ? 'slammed' : 'half_open';
+    // At f = 1 (default Loop-20 open/half-open state), portcullis sits at EAST_GATE_HALF_OPEN_CLEAR_Y (~2.14m clear)
+    portcullisY = f * EAST_GATE_HALF_OPEN_CLEAR_Y;
+    portcullisVelY = 0;
+    eastPortcullis.position.y = portcullisY;
+    // Double oak doors stay swung wide open along tunnel walls for Kaze's clean East Escape slide
+    doorNorth.rotation.y = -1.52;
+    doorSouth.rotation.y = 1.52;
+    chainUpper.visible = true;
+    chainUpper.position.set(0, 0, 0);
+    chainLower.position.set(0, 0, 0);
+    chainLower.rotation.set(0, 0, 0);
+    dustBurstGroup.visible = false;
+    dustTimer = -1;
+    eastGateGroup.userData.portcullisClearHeightM = Number((portcullisY - 0.08).toFixed(3));
+    eastGateGroup.userData.isSlammed = gateSlamState === 'slammed';
   };
-  // Default open in Daytime / Sunset Exit!
+
+  const triggerEastGateSlam = (): void => {
+    if (gateSlamState === 'slammed') {
+      // Allow re-triggering slam replay cleanly from half-open!
+      setEastGateOpenFactor(1.0);
+    }
+    gateSlamState = 'falling';
+    portcullisVelY = -1.2;
+    chainSnapTimer = 0;
+    dustTimer = -1;
+    eastGateGroup.userData.isSlammed = false;
+  };
+
+  const resetEastGate = (): void => {
+    setEastGateOpenFactor(1.0);
+  };
+
+  /**
+   * Deterministic East Gate slam progress (0 = half-open 2.1m clear, 1 = fully slammed 0.0m).
+   * Evaluates portcullis height, snapped chain recoil, counterweight drop & dust purely from progress01.
+   */
+  const setEastGateSlamProgress = (progress01: number): void => {
+    const t = Math.max(0, Math.min(1, progress01));
+    gateSlamState = t >= 0.99 ? 'slammed' : 'half_open';
+    portcullisVelY = 0;
+    // Gravity-weighted drop curve from 2.18m -> 0.0m
+    const dropEase = Math.min(1, t * t);
+    portcullisY = EAST_GATE_HALF_OPEN_CLEAR_Y * (1 - dropEase);
+    eastPortcullis.position.y = portcullisY;
+    doorNorth.rotation.y = -1.52;
+    doorSouth.rotation.y = 1.52;
+
+    chainUpper.visible = true;
+    chainUpper.position.set(0, Math.min(2.6, t * 2.6), 0);
+    chainLower.position.set(0, -2.15 * dropEase, 0);
+    chainLower.rotation.set(0, 0, 0.14 * t);
+
+    if (t > 0.72 && t < 1.0) {
+      const dustT = (t - 0.72) / 0.28;
+      dustBurstGroup.visible = true;
+      const easeOut = 1 - Math.pow(1 - dustT, 3);
+      dustMat.opacity = Math.sin(Math.min(1, dustT * 3.5) * Math.PI * 0.5) * (1 - dustT) * 0.72;
+      for (const p of dustPuffs) {
+        p.sprite.position.set(
+          portX + p.vx * easeOut,
+          0.35 + p.vy * easeOut * (1 - dustT * 0.30),
+          p.baseZ + p.vz * easeOut,
+        );
+        const sc = p.baseScale * (0.55 + easeOut * 1.95);
+        p.sprite.scale.set(sc * 1.35, sc * 0.92, 1.0);
+      }
+    } else {
+      dustBurstGroup.visible = false;
+    }
+    dustTimer = -1;
+    eastGateGroup.userData.portcullisClearHeightM = Number(Math.max(0, portcullisY - 0.08).toFixed(3));
+    eastGateGroup.userData.isSlammed = t >= 0.99;
+    eastGateGroup.userData.slamProgress = Number(t.toFixed(3));
+  };
+
+  const updateEastGate = (dt: number): void => {
+    const step = Math.min(dt, 0.05);
+    if (gateSlamState === 'falling') {
+      chainSnapTimer += step;
+      // Snapped upper chain recoils upward into the stone arch vault; counterweight drops to floor
+      chainUpper.position.y = Math.min(2.6, chainSnapTimer * 7.5);
+      chainLower.position.y = Math.max(-2.15, -0.5 * 18.0 * chainSnapTimer * chainSnapTimer);
+      chainLower.rotation.z = Math.min(0.14, chainSnapTimer * 0.4);
+
+      portcullisVelY -= 32.0 * step; // Heavy iron gravity drop (~0.36s slam!)
+      portcullisY += portcullisVelY * step;
+      if (portcullisY <= 0.0) {
+        portcullisY = 0.0;
+        portcullisVelY = 0;
+        gateSlamState = 'slammed';
+        dustTimer = 0.0;
+        dustBurstGroup.visible = true;
+        eastGateGroup.userData.isSlammed = true;
+      }
+      eastPortcullis.position.y = portcullisY;
+      eastGateGroup.userData.portcullisClearHeightM = Number(Math.max(0, portcullisY - 0.08).toFixed(3));
+    }
+
+    if (dustTimer >= 0) {
+      dustTimer += step;
+      const dur = 1.75;
+      const t = Math.min(1, dustTimer / dur);
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      dustMat.opacity = Math.sin(Math.min(1, t * 4.5) * Math.PI * 0.5) * (1 - t) * 0.72;
+      for (const p of dustPuffs) {
+        p.sprite.position.set(
+          portX + p.vx * easeOut,
+          0.35 + p.vy * easeOut * (1 - t * 0.30),
+          p.baseZ + p.vz * easeOut,
+        );
+        const sc = p.baseScale * (0.55 + easeOut * 1.95);
+        p.sprite.scale.set(sc * 1.35, sc * 0.92, 1.0);
+      }
+      if (t >= 1) {
+        dustBurstGroup.visible = false;
+        dustTimer = -1;
+      }
+    }
+  };
+
+  // Default Loop-20 state: half-open (~2.14m clear slide height) suspended by PROP_EAST_GATE_CHAIN!
   setEastGateOpenFactor(1.0);
 
-  return { eastGateGroup, setEastGateOpenFactor };
+  return {
+    eastGateGroup,
+    setEastGateOpenFactor,
+    setEastGateSlamProgress,
+    triggerEastGateSlam,
+    resetEastGate,
+    isEastGateSlammed: () => gateSlamState === 'slammed',
+    getEastGateClearHeightM: () => Math.max(0, portcullisY - 0.08),
+    updateEastGate,
+  };
 }
 
 export function buildOctagonalFortress(
@@ -1134,8 +1774,8 @@ export function buildOctagonalFortress(
       ];
       for (const belt of innerWallBelts) {
         for (let s = safeStart + belt.offset; s <= safeEnd - 0.4; s += belt.step) {
-          if (k === 4 && s >= 12.0 && s <= 68.0) continue; // Clear West Wall inner rampart staircase
-          if (k === 2 && s >= 40.0) continue; // Clear South Wall inner rampart staircase
+          if (k === 4 && s >= 11.5 && s <= 62.0) continue; // Clear West Wall inner rampart staircase
+          if (k === 2 && s >= 9.0 && s <= 60.0) continue; // Clear South Wall inner rampart staircase
           const bx = outX * (WALL_INNER_APOTHEM + 0.08) + tanX * s;
           const bz = outZ * (WALL_INNER_APOTHEM + 0.08) + tanZ * s;
           dummy.position.set(bx, belt.y, bz);
@@ -1147,23 +1787,34 @@ export function buildOctagonalFortress(
       }
     }
 
-    // PASS 4.5 #6: Massive 4.0m forged-iron barbed palisade spears angled strictly 45° INWARD!
+    // LOOP-20: Heavy blackened wrought-iron overhang brackets (#1A1D21, roughness 0.48, metalness 0.65)
+    // along the inner lip of all 30m fortress walls: 2.2m–2.6m spikes angled 45° inward with -15° downward pitch.
+    // Local +Z of buildPrisonOverhangSpikeGeometry points strictly INWARD toward town (0, 0, 0)!
     const inwardX = -outX;
     const inwardZ = -outZ;
-    spikeDir.set(inwardX * Math.SQRT1_2, Math.SQRT1_2, inwardZ * Math.SQRT1_2).normalize();
-    qAlign.setFromUnitVectors(up, spikeDir);
+    const inwardYaw = Math.atan2(inwardX, inwardZ);
+    const pitchRad = THREE.MathUtils.degToRad(HERO_OVERHANG_PITCH_DEG); // -15° downward prison-hook pitch
+    spikeDir
+      .set(inwardX * Math.cos(pitchRad), Math.sin(pitchRad), inwardZ * Math.cos(pitchRad))
+      .normalize();
+    qAlign.setFromAxisAngle(up, inwardYaw);
 
-    const spikeSpacing = 1.08;
-    const innerEdgeApothem = WALL_INNER_APOTHEM + 0.25;
+    const spikeSpacing = 1.24;
+    const innerEdgeApothem = WALL_INNER_APOTHEM + 0.14;
     let recordedSample = false;
 
     for (let s = -sideFullLen * 0.48; s <= sideFullLen * 0.48; s += spikeSpacing) {
+      // Reserve ONE exact slot on the inner East wall lip (k = 0, s ≈ +18.0m) for PROP_HERO_BENDING_SPIKE!
+      if (k === 0 && Math.abs(s - 18.0) < spikeSpacing * 0.55) {
+        continue;
+      }
       const baseX = outX * innerEdgeApothem + tanX * s;
       const baseZ = outZ * innerEdgeApothem + tanZ * s;
-      // Spear geometry is pivoted cleanly at base y = 0 pointing along +Y -> mounts flush on inner top lip!
+      // Deterministic 2.22m–2.58m length variation (0.91..1.05 * 2.45m)
+      const lenScale = 0.91 + (((Math.sin(s * 3.17 + k * 7.13) * 0.5 + 0.5) * 0.14));
       dummy.position.set(baseX, SPIKE_LEDGE_Y, baseZ);
       dummy.quaternion.copy(qAlign);
-      dummy.scale.set(1, 1, 1);
+      dummy.scale.set(1.0, 1.0, lenScale);
       dummy.updateMatrix();
       spikeMatrices.push(dummy.matrix.clone());
 
@@ -1174,6 +1825,9 @@ export function buildOctagonalFortress(
           position: [baseX, SPIKE_LEDGE_Y, baseZ],
           tipVector: [spikeDir.x, spikeDir.y, spikeDir.z],
           inwardTargetDir: [inwardX, 0, inwardZ],
+          overhangArmDeg: HERO_OVERHANG_INWARD_DEG,
+          pitchDeg: HERO_OVERHANG_PITCH_DEG,
+          spikeLengthM: Number((HERO_OVERHANG_SPIKE_LEN * lenScale).toFixed(3)),
         });
       }
     }
@@ -1213,24 +1867,71 @@ export function buildOctagonalFortress(
   instMerlons.computeBoundingSphere();
   fortressGroup.add(instMerlons);
 
-  // Instanced 4.0m Thick Barbed Forged-Iron Palisade Spears (1 draw call — unmistakable silhouette!)
-  const spikeGeo = buildMassiveBarbedSpearGeometry(SPIKE_LENGTH);
+  // Instanced Blackened Wrought-Iron Overhang Brackets & 2.2m–2.6m -15° Downward Prison-Hook Spikes (1 draw call!)
+  const overhangSpikeGeo = buildPrisonOverhangSpikeGeometry(HERO_OVERHANG_SPIKE_LEN);
   const instSpikes = new THREE.InstancedMesh(
-    spikeGeo,
-    materials.rustedIron,
+    overhangSpikeGeo,
+    materials.wroughtIronOverhang,
     spikeMatrices.length,
   );
   instSpikes.name = 'FORTRESS_INWARD_IRON_SPIKES_45DEG';
   instSpikes.castShadow = true;
   instSpikes.receiveShadow = true;
   instSpikes.userData.spikeAuditSamples = spikeAuditSamples;
-  instSpikes.userData.spikeLengthM = SPIKE_LENGTH;
+  instSpikes.userData.spikeLengthM = HERO_OVERHANG_SPIKE_LEN;
+  instSpikes.userData.pitchDeg = HERO_OVERHANG_PITCH_DEG;
   for (let i = 0; i < spikeMatrices.length; i++) {
     instSpikes.setMatrixAt(i, spikeMatrices[i]);
   }
   instSpikes.instanceMatrix.needsUpdate = true;
   instSpikes.computeBoundingSphere();
   fortressGroup.add(instSpikes);
+
+  // Loop-20 Pale Stone Climb-Scrape Decals beneath the inner West Gate spikes (1 merged draw call!)
+  const climbScrapeTex = buildClimbScrapeDecalTexture();
+  const climbScrapeMat = new THREE.MeshStandardMaterial({
+    map: climbScrapeTex,
+    transparent: true,
+    opacity: 0.88,
+    roughness: 0.94,
+    metalness: 0.0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const scrapeParts: THREE.BufferGeometry[] = [];
+  const scrapeMat4 = new THREE.Matrix4();
+  const qFaceEast = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI * 0.5, 0));
+  for (const sz of [-12.5, 0.0, 12.5]) {
+    const plane = new THREE.PlaneGeometry(11.0, 6.2);
+    scrapeMat4.compose(
+      new THREE.Vector3(-WALL_INNER_APOTHEM + 0.055, 25.8, sz),
+      qFaceEast,
+      new THREE.Vector3(1, 1, 1),
+    );
+    scrapeParts.push(normalizeGeometry(plane).applyMatrix4(scrapeMat4));
+    plane.dispose();
+  }
+  const mergedScrapes = mergeGeometries(scrapeParts, false)!;
+  for (const p of scrapeParts) p.dispose();
+  const westClimbScrapes = new THREE.Mesh(mergedScrapes, climbScrapeMat);
+  westClimbScrapes.name = 'WEST_GATE_CLIMB_SCRAPES';
+  westClimbScrapes.castShadow = false;
+  westClimbScrapes.receiveShadow = true;
+  fortressGroup.add(westClimbScrapes);
+
+  // Loop-20 ONE Separate Animated/Morphable Spike (`PROP_HERO_BENDING_SPIKE`) on the inner East wall lip
+  const heroBendingSpike = buildHeroBendingSpike(
+    materials,
+    new THREE.Vector3(WALL_INNER_APOTHEM + 0.14, SPIKE_LEDGE_Y, 18.0),
+    -Math.PI * 0.5, // local +Z points strictly -X (inward toward town)
+  );
+  fortressGroup.add(heroBendingSpike.group);
+
+  // Lower wall-face anti-climb spike geometry (reuses tapered spike pointing along +Y for legacy lower belts)
+  const spikeGeo = new THREE.ConeGeometry(0.12, SPIKE_LENGTH * 0.65, 4);
+  spikeGeo.translate(0, SPIKE_LENGTH * 0.325, 0);
 
   // 2. Build 8 Square 36.0m Corner Watchtowers (all 152 sub-meshes merged into fortressMerger!)
   const towerNames = [
@@ -1344,7 +2045,7 @@ export function buildOctagonalFortress(
   // Single GPU InstancedMesh for ALL Inner Fortress Wall & Tower Anti-Climb Defense Spikes (+1 draw call!)
   const instWallDefenseSpikes = new THREE.InstancedMesh(
     spikeGeo,
-    materials.rustedIron,
+    materials.wroughtIronOverhang,
     wallDefenseSpikeMatrices.length,
   );
   instWallDefenseSpikes.name = 'FORTRESS_WALL_DEFENSE_SPIKES';
@@ -1370,12 +2071,12 @@ export function buildOctagonalFortress(
   );
   fortressGroup.add(westGate);
 
-  const { eastGateGroup, setEastGateOpenFactor } = buildEastExitGate(
+  const eastGate = buildEastExitGate(
     materials,
     lanternLights,
     fortressMerger,
   );
-  fortressGroup.add(eastGateGroup);
+  fortressGroup.add(eastGate.eastGateGroup);
 
   fortressGroup.add(
     buildRampartAccessAndWatchtowerClimbers(materials, cornerRadius, fortressMerger),
@@ -1384,7 +2085,59 @@ export function buildOctagonalFortress(
   // Flush all merged fortress stone/timber/iron/lantern geometry into ~6 total draw calls!
   fortressMerger.flushInto(fortressGroup, 'FORTRESS_MERGED_SHELL', true, true);
 
-  return { fortressGroup, lanternLights, setEastGateOpenFactor };
+  // Smooth 1.0s outward bend animation controller for PROP_HERO_BENDING_SPIKE
+  let heroBendCurrent = 0;
+  let heroBendTarget = 0;
+  let heroBendAnimating = false;
+
+  const setHeroSpikeBend = (bend01: number): void => {
+    const clamped = Math.max(0, Math.min(1, bend01));
+    heroBendCurrent = clamped;
+    heroBendTarget = clamped;
+    heroBendAnimating = false;
+    heroBendingSpike.setBend(clamped);
+  };
+
+  const triggerHeroSpikeBend = (): void => {
+    if (heroBendCurrent >= 0.99) {
+      heroBendCurrent = 0;
+      heroBendingSpike.setBend(0);
+    }
+    heroBendTarget = 1.0;
+    heroBendAnimating = true;
+  };
+
+  const resetHeroSpikeBend = (): void => {
+    setHeroSpikeBend(0);
+  };
+
+  const update = (dt: number): void => {
+    const step = Math.min(dt, 0.05);
+    if (heroBendAnimating) {
+      heroBendCurrent = Math.min(heroBendTarget, heroBendCurrent + step); // Exact 1.0s bend!
+      heroBendingSpike.setBend(heroBendCurrent);
+      if (heroBendCurrent >= heroBendTarget) {
+        heroBendAnimating = false;
+      }
+    }
+    eastGate.updateEastGate(step);
+  };
+
+  return {
+    fortressGroup,
+    lanternLights,
+    setEastGateOpenFactor: eastGate.setEastGateOpenFactor,
+    setEastGateSlamProgress: eastGate.setEastGateSlamProgress,
+    triggerEastGateSlam: eastGate.triggerEastGateSlam,
+    resetEastGate: eastGate.resetEastGate,
+    isEastGateSlammed: eastGate.isEastGateSlammed,
+    getEastGateClearHeightM: eastGate.getEastGateClearHeightM,
+    triggerHeroSpikeBend,
+    setHeroSpikeBend,
+    resetHeroSpikeBend,
+    getHeroSpikeBend: () => heroBendCurrent,
+    update,
+  };
 }
 
 /**
@@ -1572,16 +2325,18 @@ function buildRampartAccessAndWatchtowerClimbers(
     fortressMerger.addMeshParts(sg);
   };
 
+  // Keep both 47.4m rampart staircases strictly within the [-62.75m, +62.75m] inner octagon face
+  // so zero stepped masonry ever pierces the diagonal corner walls into the exterior!
   buildInnerStoneStaircase(
     'RAMPART_STAIRS_WEST_WALL',
     'RAMPART_SECURITY_GATE_WEST',
-    new THREE.Vector3(-WALL_INNER_APOTHEM, 0, -17.5),
+    new THREE.Vector3(-WALL_INNER_APOTHEM, 0, -12.5),
     Math.PI * 0.5,
   );
   buildInnerStoneStaircase(
     'RAMPART_STAIRS_SOUTH_WALL',
     'RAMPART_SECURITY_GATE_SOUTH',
-    new THREE.Vector3(-48.0, 0, WALL_INNER_APOTHEM),
+    new THREE.Vector3(-10.5, 0, WALL_INNER_APOTHEM),
     Math.PI,
   );
 

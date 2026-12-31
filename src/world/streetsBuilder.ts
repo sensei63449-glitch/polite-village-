@@ -390,6 +390,50 @@ function buildRaisedSidewalksAndCurbs(materials: WorldMaterialBank): THREE.Mesh 
   return mesh;
 }
 
+export function getMarketPaverY(x: number, z: number): number {
+  const outerR = 28.6;
+  const innerR = 2.6;
+  const r = Math.hypot(x, z);
+  const tr = Math.max(0, Math.min(1, (r - innerR) / (outerR - innerR)));
+  return 0.042 + (1.0 - tr * tr) * 0.053;
+}
+
+export interface FriendlyManAnchorSpec {
+  name: 'ANCHOR_MAN_STALL' | 'ANCHOR_PINO_STALL';
+  position: [number, number, number];
+  yawRad: number;
+}
+
+export const FRIENDLY_MAN_STALL_ORIGIN = {
+  x: -8.4,
+  z: 7.8,
+  yawRad: Math.atan2(8.4, -7.8), // Faces North-East toward Central Pottery Well & Main Ave
+} as const;
+
+export function getFriendlyManStallAnchorSpecs(): FriendlyManAnchorSpec[] {
+  const { x: sx, z: sz, yawRad } = FRIENDLY_MAN_STALL_ORIGIN;
+  const cos = Math.cos(yawRad);
+  const sin = Math.sin(yawRad);
+  const toWorld = (lx: number, lz: number): [number, number] => [
+    sx + lx * cos + lz * sin,
+    sz - lx * sin + lz * cos,
+  ];
+  const [manX, manZ] = toWorld(0, -0.45);
+  const [pinoX, pinoZ] = toWorld(0, 1.55);
+  return [
+    {
+      name: 'ANCHOR_MAN_STALL',
+      position: [Number(manX.toFixed(3)), Number(getMarketPaverY(manX, manZ).toFixed(4)), Number(manZ.toFixed(3))],
+      yawRad: Number(yawRad.toFixed(4)),
+    },
+    {
+      name: 'ANCHOR_PINO_STALL',
+      position: [Number(pinoX.toFixed(3)), Number(getMarketPaverY(pinoX, pinoZ).toFixed(4)), Number(pinoZ.toFixed(3))],
+      yawRad: Number((yawRad + Math.PI).toFixed(4)),
+    },
+  ];
+}
+
 /**
  * Builds the weathered concentric granite stone paver plaza for Central Pottery Market Square.
  * Safeguard #1: edge at y = +0.042m, gently crowning to y = +0.095m around the Well plinth (zero Z-fighting!).
@@ -951,6 +995,143 @@ export function buildStreetsAndMarketPass3(
 
   streetsGroup.add(createInstancedFromTransforms('MARKET_STALL_FRAMES', stallFrameGeo, materials.barrelOak, stallTransforms));
   streetsGroup.add(createInstancedFromTransforms('MARKET_STALL_CANOPIES', stallCanopyGeo, materials.stallCanopy, stallTransforms));
+
+  // =========================================================================
+  // 6B. LOOP-20 FRIENDLY MAN'S TIMBER SUPPLY STALL (Bread + Water Jugs + Grounded Anchors)
+  // =========================================================================
+  {
+    const supplyGroup = new THREE.Group();
+    supplyGroup.name = 'MARKET_FRIENDLY_MAN_STALL';
+    const { x: fx, z: fz, yawRad: fyaw } = FRIENDLY_MAN_STALL_ORIGIN;
+    const fy = getMarketPaverY(fx, fz);
+    supplyGroup.position.set(fx, fy, fz);
+    supplyGroup.rotation.y = fyaw;
+
+    const timberB: THREE.BufferGeometry[] = [];
+    const canopyClothB: THREE.BufferGeometry[] = [];
+    const breadB: THREE.BufferGeometry[] = [];
+    const jugB: THREE.BufferGeometry[] = [];
+
+    // Heavy hand-hewn oak posts, front serving counter, lower skirt & back supply shelf
+    for (const px of [-1.55, 1.55]) {
+      appendTransformed(timberB, new RoundedBoxGeometry(0.14, 2.48, 0.14, 1, 0.02), px, 1.24, 0.78);
+      appendTransformed(timberB, new RoundedBoxGeometry(0.14, 2.15, 0.14, 1, 0.02), px, 1.075, -0.82);
+      appendTransformed(timberB, new THREE.BoxGeometry(0.10, 0.10, 1.92), px, 2.32, -0.02, 0.19, 0, 0);
+    }
+    // Front plank serving counter (top at y = 0.98m) & rear shelf
+    appendTransformed(timberB, new RoundedBoxGeometry(3.32, 0.10, 0.76, 1, 0.02), 0, 0.93, 0.56);
+    appendTransformed(timberB, new THREE.BoxGeometry(3.12, 0.88, 0.64), 0, 0.44, 0.56);
+    appendTransformed(timberB, new RoundedBoxGeometry(3.04, 0.08, 0.42, 1, 0.015), 0, 1.18, -0.68);
+    appendTransformed(timberB, new THREE.BoxGeometry(3.34, 0.12, 0.12), 0, 2.46, 0.78);
+    appendTransformed(timberB, new THREE.BoxGeometry(3.34, 0.12, 0.12), 0, 2.12, -0.82);
+    // Low woven bread tray on left side of counter (x = -0.85..+0.05)
+    appendTransformed(timberB, new RoundedBoxGeometry(1.12, 0.10, 0.54, 1, 0.02), -0.62, 1.03, 0.56);
+
+    // Pitched warm-ochre canvas awning roof
+    appendTransformed(canopyClothB, new THREE.BoxGeometry(3.52, 0.05, 2.14), 0, 2.34, -0.02, 0.19, 0, 0);
+    appendTransformed(canopyClothB, new THREE.BoxGeometry(3.52, 0.30, 0.04), 0, 2.36, 0.98);
+    appendTransformed(canopyClothB, new THREE.BoxGeometry(3.52, 0.22, 0.04), 0, 2.02, -1.02);
+
+    // Fresh crusty country bread loaves & artisan boules stacked on counter & tray!
+    const loafPositions: Array<[number, number, number, number, number, number]> = [
+      [-0.95, 1.12, 0.54, 0.24, 0.14, 0.17],
+      [-0.62, 1.13, 0.48, 0.26, 0.15, 0.18],
+      [-0.28, 1.12, 0.56, 0.24, 0.14, 0.17],
+      [-0.78, 1.24, 0.56, 0.22, 0.13, 0.16],
+      [-0.44, 1.24, 0.52, 0.22, 0.13, 0.16],
+      [0.14, 1.05, 0.58, 0.34, 0.13, 0.16], // Long rustic baguette-style country loaf
+      [0.18, 1.05, 0.36, 0.32, 0.12, 0.15],
+      [-0.85, 1.28, -0.66, 0.28, 0.15, 0.18],
+      [-0.48, 1.28, -0.66, 0.28, 0.15, 0.18],
+    ];
+    for (const [bx, by, bz, sx, sy, sz] of loafPositions) {
+      const boule = new THREE.SphereGeometry(0.5, 10, 7);
+      appendTransformed(breadB, boule, bx, by, bz, 0, (bx * 3.1) % 3, 0, sx, sy, sz);
+    }
+
+    // Glazed terracotta & clay water jugs lined along right counter & back shelf!
+    const waterJugGeo = createAmphoraGeometry();
+    const jugSpecs: Array<[number, number, number, number]> = [
+      [0.64, 0.98, 0.58, 0.58],
+      [0.98, 0.98, 0.46, 0.66],
+      [1.26, 0.98, 0.62, 0.52],
+      [0.48, 1.22, -0.66, 0.68],
+      [0.86, 1.22, -0.66, 0.64],
+      [1.22, 1.22, -0.66, 0.72],
+      [-1.22, 0.0, 0.22, 0.85], // Large floor water cistern beside counter
+    ];
+    for (const [jx, jy, jz, sc] of jugSpecs) {
+      appendTransformed(jugB, waterJugGeo.clone(), jx, jy, jz, 0, jx * 2.4, 0, sc, sc, sc);
+    }
+    waterJugGeo.dispose();
+
+    const breadMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#c88b43'),
+      roughness: 0.84,
+      metalness: 0.0,
+    });
+
+    const addSupplyMesh = (name: string, list: THREE.BufferGeometry[], mat: THREE.Material) => {
+      const merged = mergeGeometries(list, false)!;
+      for (const g of list) g.dispose();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.name = name;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      supplyGroup.add(mesh);
+    };
+
+    addSupplyMesh('FRIENDLY_MAN_STALL_TIMBER', timberB, materials.barrelOak);
+    addSupplyMesh('FRIENDLY_MAN_STALL_CANOPY', canopyClothB, materials.stallCanopy);
+    addSupplyMesh('FRIENDLY_MAN_STALL_BREAD', breadB, breadMat);
+    addSupplyMesh('FRIENDLY_MAN_STALL_WATER_JUGS', jugB, materials.terracottaClay);
+    streetsGroup.add(supplyGroup);
+
+    // Register stall solid footprint (clean clearance from Well, Main Ave, and outer stalls)
+    registerSolidFootprint({
+      id: 'market_friendly_man_stall',
+      name: supplyGroup.name,
+      box: new THREE.Box3(
+        new THREE.Vector3(fx - 1.75, 0, fz - 1.15),
+        new THREE.Vector3(fx + 1.75, 2.55, fz + 1.15),
+      ),
+      category: 'prop',
+      embedDepth: 0.0,
+      obb: {
+        cx: fx,
+        cz: fz,
+        halfW: 1.70,
+        halfD: 0.92,
+        rotationY: fyaw,
+      },
+    });
+
+    // Grounded exportable character anchors: ANCHOR_MAN_STALL & ANCHOR_PINO_STALL
+    const debugRingGeo = new THREE.RingGeometry(0.28, 0.38, 16);
+    debugRingGeo.rotateX(-Math.PI * 0.5);
+    const debugRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#ffd06b'),
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    for (const spec of getFriendlyManStallAnchorSpecs()) {
+      const anchor = new THREE.Group();
+      anchor.name = spec.name;
+      anchor.position.set(spec.position[0], spec.position[1], spec.position[2]);
+      anchor.rotation.y = spec.yawRad;
+      anchor.userData.anchorRole = spec.name === 'ANCHOR_MAN_STALL' ? 'friendly_man' : 'pino_supply_stop';
+      const ring = new THREE.Mesh(debugRingGeo, debugRingMat);
+      ring.name = `${spec.name}_DEBUG_RING`;
+      ring.position.y = 0.02;
+      ring.visible = false;
+      ring.userData.excludeFromGlbExport = true;
+      ring.userData.isAnchorDebugHelper = true;
+      anchor.add(ring);
+      streetsGroup.add(anchor);
+    }
+  }
 
   // =========================================================================
   // 7. RECESSED CAST-IRON STORM DRAIN GRATES EVERY 18m (2 InstancedMeshes!)

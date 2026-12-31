@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { RIVER_WATER_Y } from '../engine/spatialLock';
+import { RIVER_WATER_Y, getCanyonCenterZ } from '../engine/spatialLock';
 import {
   ALPINE_SNOWLINE_Y,
   DEFAULT_RIVER_FLOW_SPEED,
+  RIVER_BANK_CLUSTER_BOULDERS,
   RIVER_BOULDER_WAKES,
+  RIVER_FLOW_DIR_X,
+  WATERWHEEL_AXLE_AXIS,
   computeAlpineSnowBlend,
+  computeWaterwheelBottomVelocityX,
   getWaterwheelMetrics,
   sampleCanyonRiverbedRange,
 } from './pass5AlpineRiver';
@@ -33,7 +37,7 @@ test('Pass 5 alpine snowline keeps lowland valleys snow-free and crowns gentle 1
   );
 });
 
-test('Pass 5 South Canyon riverbed sits safely below y=-30.0m water surface with zero dirt poke-through', () => {
+test('Pass 5 South Canyon riverbed sits safely below y=-30.0m water surface and curves naturally down-gorge', () => {
   assert.equal(RIVER_WATER_Y, -30.0);
   const range = sampleCanyonRiverbedRange();
   assert.ok(
@@ -44,27 +48,48 @@ test('Pass 5 South Canyon riverbed sits safely below y=-30.0m water surface with
     range.minBedY >= -48.0,
     `Expected carved riverbed >= -48.0m, got ${range.minBedY.toFixed(2)}m`,
   );
+  // Distant East gorge curves smoothly southward behind overlapping bluffs (no flat cutoff wall)
+  assert.ok(
+    getCanyonCenterZ(420) > getCanyonCenterZ(180) + 20.0,
+    `Expected far East canyon to bend southward behind bluffs`,
+  );
 });
 
-test('Pass 5 16m wooden waterwheel plunges deeply into y=-30.0m current and boulders clear the wheel', () => {
+test('South Canyon Fix: 16m waterwheel runs parallel to +X river (Z-axle) with undershot spin physics & organic boulder clusters', () => {
   assert.equal(DEFAULT_RIVER_FLOW_SPEED, 1.6);
+  assert.equal(RIVER_FLOW_DIR_X, 1);
+  assert.equal(WATERWHEEL_AXLE_AXIS, 'z');
+
   const m = getWaterwheelMetrics(RIVER_WATER_Y);
   assert.equal(m.radius, 8.0);
   assert.equal(m.diameter, 16.0);
+  assert.equal(m.axleAxis, 'z');
+  assert.equal(m.undershotSpinSign, 1);
   assert.ok(Math.abs(m.centerY - -24.8) < 1e-6);
   assert.ok(Math.abs(m.paddleBottomY - -32.8) < 1e-6);
   assert.ok(m.submersionDepthM >= 2.5, `Expected >= 2.5m paddle submersion, got ${m.submersionDepthM}`);
 
+  // Positive rotation around +Z moves submerged bottom paddle (0, -R, 0) in +X (WITH river current)
+  const bottomVelX = computeWaterwheelBottomVelocityX(m.radius, 0.34 * m.undershotSpinSign);
+  assert.ok(
+    bottomVelX > 0 && Math.sign(bottomVelX) === RIVER_FLOW_DIR_X,
+    `Submerged bottom paddles must move WITH +X current, got vx=${bottomVelX}`,
+  );
+
   assert.equal(RIVER_BOULDER_WAKES.length, 16);
-  for (const b of RIVER_BOULDER_WAKES) {
+  assert.ok(
+    RIVER_BANK_CLUSTER_BOULDERS.length >= 40,
+    `Expected organic companion bank/shoal boulder clusters (>=40), got ${RIVER_BANK_CLUSTER_BOULDERS.length}`,
+  );
+  for (const b of [...RIVER_BOULDER_WAKES, ...RIVER_BANK_CLUSTER_BOULDERS]) {
     const distToWheel = Math.hypot(b.x - 10.5, b.z - 194.5);
     assert.ok(
       distToWheel >= 13.5,
       `River boulder at (${b.x}, ${b.z}) is too close to 16m waterwheel (${distToWheel.toFixed(1)}m)`,
     );
     assert.ok(
-      b.heightAboveWater >= 1.1 && b.heightAboveWater <= 4.5,
-      `River boulder heightAboveWater ${b.heightAboveWater}m outside [1.1, 4.5]m`,
+      b.heightAboveWater >= 0.7 && b.heightAboveWater <= 4.5,
+      `River boulder heightAboveWater ${b.heightAboveWater}m outside [0.7, 4.5]m`,
     );
   }
 });

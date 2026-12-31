@@ -146,15 +146,50 @@ test('Pass 5.2: West Golden Wheat Field sits strictly on LEFT (-Z) side of West 
   wheatGeo.dispose();
 });
 
-test('Pass 5.2: Sunset Exit solar disc aims along +X East Escape sightline at ~8 deg elevation', () => {
-  const dir = getMoodSunDir('sunset');
-  const vec = new THREE.Vector3(...dir).normalize();
-  assert.ok(vec.x > 0.95, `Sunset sun must point +X East (got x=${vec.x.toFixed(3)})`);
-  const elevDeg = (Math.asin(vec.y) * 180) / Math.PI;
-  assert.ok(
-    elevDeg >= 7.0 && elevDeg <= 9.5,
-    `Sunset elevation ${elevDeg.toFixed(2)}° outside 7°..9.5° target`,
+test('Loop-20 + v3 Contract: 6 locked presets (Sunset, Night 1, Day, Full Moon, Red Eye, Dawn)', async () => {
+  const { MOOD_PRESETS, getMoodPresetConfig } = await import('../engine/skyLighting');
+  assert.deepEqual(
+    Object.keys(MOOD_PRESETS).sort(),
+    ['dawn', 'day', 'full_moon', 'night_1', 'red_eye', 'sunset'],
+    'All 6 locked v3 lighting presets must exist',
   );
+
+  // 1. Sunset: low amber-orange sun at ~7.58 deg elevation in the West (-X)
+  const sunsetDir = new THREE.Vector3(...getMoodSunDir('sunset')).normalize();
+  assert.ok(sunsetDir.x < -0.95, `Sunset sun must point -X West (got x=${sunsetDir.x.toFixed(3)})`);
+  const sunsetElevDeg = (Math.asin(sunsetDir.y) * 180) / Math.PI;
+  assert.ok(
+    Math.abs(sunsetElevDeg - 7.58) < 0.35,
+    `Sunset elevation ${sunsetElevDeg.toFixed(2)}° outside ~7.58° target`,
+  );
+
+  // 2. Full Moon: massive pale Full Moon positioned low behind 30m South Wall (+Z)
+  const moonCfg = getMoodPresetConfig('full_moon');
+  const moonDir = new THREE.Vector3(...moonCfg.sunDir).normalize();
+  assert.ok(moonDir.z > 0.90, `Full Moon must sit behind South Wall +Z (got z=${moonDir.z.toFixed(3)})`);
+  assert.equal(moonCfg.moonMode, 1, 'Full Moon preset must activate massive pale Full Moon disc');
+
+  // 3. Red-Eye Sky: crimson/obsidian sky override (redEyeMix === 1.0)
+  const redCfg = getMoodPresetConfig('red_eye');
+  assert.equal(redCfg.redEyeMix, 1.0);
+
+  // 4. Dawn: ~8 deg golden East (+X) sunrise framing the East Escape highway
+  const dawnDir = new THREE.Vector3(...getMoodSunDir('dawn')).normalize();
+  assert.ok(dawnDir.x > 0.95, `Dawn sun must point +X East (got x=${dawnDir.x.toFixed(3)})`);
+  const dawnElevDeg = (Math.asin(dawnDir.y) * 180) / Math.PI;
+  assert.ok(
+    dawnElevDeg >= 7.0 && dawnElevDeg <= 9.2,
+    `Dawn elevation ${dawnElevDeg.toFixed(2)}° outside ~8° target`,
+  );
+
+  // Normalized r188 HemisphereLight intensities across all 6 presets
+  for (const key of ['sunset', 'night_1', 'day', 'full_moon', 'red_eye', 'dawn'] as const) {
+    const hemi = MOOD_PRESETS[key].hemiIntensity;
+    assert.ok(
+      hemi >= 0.20 && hemi <= 0.75,
+      `Preset "${key}" hemiIntensity=${hemi} outside normalized r188 [0.20, 0.75] range`,
+    );
+  }
 });
 
 test('Pass 5.2: East Escape horizon sculpts rolling foothills, valley river basin & alpine sunset saddle', () => {
@@ -315,10 +350,18 @@ test('Final .glb Freeze: buildAnchorsManifest exports all ANCHOR_* and required 
     scene.add(g);
   }
 
+  for (let i = 0; i < 20; i++) {
+    const m = new THREE.Group();
+    m.name = `ANCHOR_MOB_SQUARE_${String(i).padStart(2, '0')}`;
+    m.position.set(-60 + i * 0.5, 0, 52);
+    scene.add(m);
+  }
+
   const manifest = buildAnchorsManifest(scene);
   assert.ok(manifest.anchors.ANCHOR_AMBUSH_LEADER);
   assert.equal(manifest.anchors.ANCHOR_AMBUSH_LEADER_DEBUG_RING, undefined);
   assert.equal(manifest.anchors.ANCHOR_AMBUSH_LEADER_MESH_0, undefined);
+  assert.equal(manifest.ANCHOR_MOB_SQUARE.length, 20, 'Ordered ANCHOR_MOB_SQUARE[20] array must be exported');
   // Local (0,0,4) rotated +90 deg around Y inside parent at (10,2,-5) -> world (14, 2, -5)
   assert.deepEqual(manifest.anchors.ANCHOR_AMBUSH_LEADER.position, [14, 2, -5]);
   assert.ok(
@@ -328,4 +371,61 @@ test('Final .glb Freeze: buildAnchorsManifest exports all ANCHOR_* and required 
     assert.ok(manifest.anchors[reqName], `Missing manifest entry for ${reqName}`);
     assert.equal(manifest.anchors[reqName].quaternion.length, 4);
   }
+  assert.ok(manifest.anchors.PROP_GEAR_PIN, 'PROP_GEAR_PIN must be exported in manifest');
+  assert.ok(manifest.anchors.PROP_HERO_BENDING_SPIKE, 'PROP_HERO_BENDING_SPIKE must be exported in manifest');
+  assert.ok(manifest.anchors.PROP_SHUTTER_LATCH, 'PROP_SHUTTER_LATCH must be exported in manifest');
+  assert.ok(manifest.anchors.PROP_TEACUP, 'PROP_TEACUP must be exported in manifest');
+  assert.ok(manifest.anchors.PROP_EAST_GATE_CHAIN, 'PROP_EAST_GATE_CHAIN must be exported in manifest');
+  assert.ok(manifest.anchors.PROP_CLIFF_SHARD, 'PROP_CLIFF_SHARD must be exported in manifest');
+});
+
+test('Loop-20: South Cliff named trail anchors, 1.85m boulder bike gap, Market stall & 20 Room 101 mob anchors are grounded', async () => {
+  const { SOUTH_BOULDER_GAP_SPEC, getSouthCliffLoop20AnchorSpecs } = await import(
+    './hornRigBuilder'
+  );
+  const { getFriendlyManStallAnchorSpecs, getMarketPaverY } = await import(
+    './streetsBuilder'
+  );
+  const { getRoom101MobSquareAnchorSpecs, ROOM101_TEACUP_SPEC } = await import(
+    './heroInnBuilder'
+  );
+
+  assert.ok(SOUTH_BOULDER_GAP_SPEC.clearWidthM >= 1.8, 'Boulder bike gap must be >= 1.8m');
+  const cliffSpecs = getSouthCliffLoop20AnchorSpecs();
+  assert.deepEqual(
+    cliffSpecs.map((s) => s.name),
+    ['ANCHOR_BOULDER_GAP', 'ANCHOR_KAZE_DRIFT_APEX', 'ANCHOR_PINO_CLIFF_SHOT1'],
+  );
+  for (const spec of cliffSpecs) {
+    const [x, y, z] = spec.position;
+    const groundY = getGroundY(x, z);
+    assert.ok(
+      Math.abs(y - groundY) < 1e-6,
+      `${spec.name} y=${y} does not match getGroundY=${groundY}`,
+    );
+    const fwd = new THREE.Vector3(Math.sin(spec.yawRad), 0, Math.cos(spec.yawRad)).normalize();
+    const toTarget = new THREE.Vector3(spec.target[0] - x, 0, spec.target[2] - z).normalize();
+    assert.ok(
+      fwd.dot(toTarget) > 0.96,
+      `${spec.name} not facing target (dot=${fwd.dot(toTarget).toFixed(3)})`,
+    );
+  }
+
+  const stallSpecs = getFriendlyManStallAnchorSpecs();
+  assert.deepEqual(
+    stallSpecs.map((s) => s.name),
+    ['ANCHOR_MAN_STALL', 'ANCHOR_PINO_STALL'],
+  );
+  for (const s of stallSpecs) {
+    const py = getMarketPaverY(s.position[0], s.position[2]);
+    assert.ok(Math.abs(s.position[1] - py) < 1e-3, `${s.name} off paver height`);
+  }
+
+  const mobSpecs = getRoom101MobSquareAnchorSpecs();
+  assert.equal(mobSpecs.length, 20);
+  for (const m of mobSpecs) {
+    assert.ok(Math.abs(m.position[1] - getGroundY(m.position[0], m.position[2])) < 1e-6);
+  }
+  assert.equal(ROOM101_TEACUP_SPEC.ripplePeriodSec, 2.0);
+  assert.equal(ROOM101_TEACUP_SPEC.localPos[1], ROOM101_TEACUP_SPEC.tableTopY);
 });

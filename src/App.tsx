@@ -12,6 +12,7 @@ import {
   type PotteryCartState,
   type RenderMode,
   type ShutterState,
+  type TeacupRippleMode,
   type TeleportBookmark,
   type TextureSourceMode,
   type TimeOfDayPreset,
@@ -19,6 +20,7 @@ import {
 import { ControlDock } from './ui/ControlDock';
 import { ViewportCanvas } from './ui/ViewportCanvas';
 import { DEFAULT_RIVER_FLOW_SPEED } from './world/pass5AlpineRiver';
+import type { MergeDummyAuditReport } from './engine/mergeDummyAudit';
 
 const INITIAL_TELEMETRY: EngineTelemetry = {
   x: TELEPORT_BOOKMARKS[0].position[0],
@@ -49,12 +51,19 @@ export default function App() {
   const [cameraMode, setCameraMode] = useState<CameraMode>(
     TELEPORT_BOOKMARKS[0].preferredMode ?? 'fly',
   );
-  const [timeOfDay, setTimeOfDay] = useState<TimeOfDayPreset>('sunlit');
+  const [timeOfDay, setTimeOfDay] = useState<TimeOfDayPreset>('sunset');
   const [shutterState, setShutterState] = useState<ShutterState>('open');
   const [potteryCartState, setPotteryCartState] =
     useState<PotteryCartState>('intact');
   const [innCutaway, setInnCutaway] = useState(false);
   const [room101DoorOpen, setRoom101DoorOpen] = useState(true);
+  const [heroSpikeBent, setHeroSpikeBent] = useState(false);
+  const [room101LatchCracked, setRoom101LatchCracked] = useState(false);
+  const [teacupRippleMode, setTeacupRippleMode] =
+    useState<TeacupRippleMode>('normal');
+  const [gearPinShattered, setGearPinShattered] = useState(false);
+  const [eastGateSlammed, setEastGateSlammed] = useState(false);
+  const [redEyeMix, setRedEyeMix] = useState(0);
   const [wetness, setWetness] = useState(0.72);
   const [windStrength, setWindStrength] = useState(0.58);
   const [riverFlowSpeed, setRiverFlowSpeed] = useState(DEFAULT_RIVER_FLOW_SPEED);
@@ -72,6 +81,9 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [mergeDummyPreview, setMergeDummyPreview] = useState(false);
+  const [mergeDummyReport, setMergeDummyReport] =
+    useState<MergeDummyAuditReport | null>(null);
 
   // Poly Haven 1K Pack + Local PBR & HDRI state
   const [textureSourceMode, setTextureSourceMode] =
@@ -128,12 +140,63 @@ export default function App() {
 
   const handleTimeOfDayChange = useCallback((preset: TimeOfDayPreset) => {
     setTimeOfDay(preset);
-    if (preset === 'night' || preset === 'dusk') {
+    setRedEyeMix(preset === 'red_eye' ? 1 : 0);
+    if (preset === 'night_1' || preset === 'full_moon' || preset === 'red_eye') {
       setShutterState('slammed');
-    } else if (preset === 'sunlit' || preset === 'overcast' || preset === 'sunset') {
+    } else {
       setShutterState('open');
     }
     engineRef.current?.setTimeOfDay(preset);
+  }, []);
+
+  const handleTriggerHeroSpikeBend = useCallback(() => {
+    setHeroSpikeBent(true);
+    engineRef.current?.triggerHeroSpikeBend();
+  }, []);
+
+  const handleResetHeroSpikeBend = useCallback(() => {
+    setHeroSpikeBent(false);
+    engineRef.current?.resetHeroSpikeBend();
+  }, []);
+
+  const handleCrackRoom101Latch = useCallback(() => {
+    setRoom101LatchCracked(true);
+    engineRef.current?.crackRoom101Latch();
+  }, []);
+
+  const handleResetRoom101Latch = useCallback(() => {
+    setRoom101LatchCracked(false);
+    engineRef.current?.resetRoom101Latch();
+  }, []);
+
+  const handleTeacupRippleModeChange = useCallback((mode: TeacupRippleMode) => {
+    setTeacupRippleMode(mode);
+    engineRef.current?.setTeacupRippleMode(mode);
+  }, []);
+
+  const handleShatterGearPin = useCallback(() => {
+    setGearPinShattered(true);
+    engineRef.current?.shatterGearPin();
+  }, []);
+
+  const handleResetGearPin = useCallback(() => {
+    setGearPinShattered(false);
+    engineRef.current?.resetGearPin();
+  }, []);
+
+  const handleTriggerEastGateSlam = useCallback(() => {
+    setEastGateSlammed(true);
+    engineRef.current?.triggerEastGateSlam();
+  }, []);
+
+  const handleResetEastGate = useCallback(() => {
+    setEastGateSlammed(false);
+    engineRef.current?.resetEastGate();
+  }, []);
+
+  const handleRedEyeMixChange = useCallback((mix01: number) => {
+    setRedEyeMix(mix01);
+    engineRef.current?.setRedEyeMix(mix01);
   }, []);
 
   const handleShutterStateChange = useCallback((state: ShutterState) => {
@@ -230,6 +293,22 @@ export default function App() {
     engineRef.current?.runWorldAudit((report) => {
       setAuditReport(report);
     });
+  }, []);
+
+  const handleToggleMergeDummyPreview = useCallback(() => {
+    setMergeDummyPreview((prev) => {
+      const next = !prev;
+      engineRef.current?.setMergeDummyPreview(next);
+      if (next && engineRef.current) {
+        setMergeDummyReport(engineRef.current.runMergeDummyAudit());
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRunMergeDummyAudit = useCallback(() => {
+    if (!engineRef.current) return;
+    setMergeDummyReport(engineRef.current.runMergeDummyAudit());
   }, []);
 
   const handleJumpToPosition = useCallback((pos: [number, number, number]) => {
@@ -432,6 +511,26 @@ export default function App() {
         onUpdateLocalPbrParams={handleUpdateLocalPbrParams}
         onResetLocalPbrSlot={handleResetLocalPbrSlot}
         onResetLocalHdri={handleResetLocalHdri}
+        heroSpikeBent={heroSpikeBent}
+        onTriggerHeroSpikeBend={handleTriggerHeroSpikeBend}
+        onResetHeroSpikeBend={handleResetHeroSpikeBend}
+        room101LatchCracked={room101LatchCracked}
+        onCrackRoom101Latch={handleCrackRoom101Latch}
+        onResetRoom101Latch={handleResetRoom101Latch}
+        teacupRippleMode={teacupRippleMode}
+        onTeacupRippleModeChange={handleTeacupRippleModeChange}
+        gearPinShattered={gearPinShattered}
+        onShatterGearPin={handleShatterGearPin}
+        onResetGearPin={handleResetGearPin}
+        eastGateSlammed={eastGateSlammed}
+        onTriggerEastGateSlam={handleTriggerEastGateSlam}
+        onResetEastGate={handleResetEastGate}
+        redEyeMix={redEyeMix}
+        onRedEyeMixChange={handleRedEyeMixChange}
+        mergeDummyPreview={mergeDummyPreview}
+        onToggleMergeDummyPreview={handleToggleMergeDummyPreview}
+        mergeDummyReport={mergeDummyReport}
+        onRunMergeDummyAudit={handleRunMergeDummyAudit}
       />
     </main>
   );

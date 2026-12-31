@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { WorldMaterialBank } from '../engine/materials';
+import type { TeacupRippleMode } from '../types/world';
 import {
   HERO_INN_LOT,
+  getGroundY,
   registerSolidFootprint,
 } from '../engine/spatialLock';
 
@@ -32,6 +34,15 @@ export interface HeroInnBuildResult {
   setCutaway: (enabled: boolean) => void;
   setRoom101DoorFactor: (open01: number) => void;
   setShutterClosure: (closure01: number) => void;
+  setShutterProgress: (open0to1: number, latchSplinter0to1: number) => void;
+  getShutterProgress: () => { open: number; latchSplinter: number };
+  setTeacupRippleMode: (mode: TeacupRippleMode) => void;
+  setTeacupState: (mode: TeacupRippleMode, timeSec?: number) => void;
+  getTeacupRippleMode: () => TeacupRippleMode;
+  crackRoom101Latch: () => void;
+  resetRoom101Latch: () => void;
+  isRoom101LatchCracked: () => boolean;
+  update: (dt: number, elapsedSec: number) => void;
   dispose: () => void;
 }
 
@@ -52,6 +63,200 @@ export const ROOM101_DOOR_SPEC = {
   hingeZ: 0.66,
   leafWidthM: 1.33,
 } as const;
+
+/**
+ * Exact Room 101 South-East Shutter Window contract (strictly 1.15m - 2.05m above exterior street height = 0.0m):
+ * Guarantees unobstructed ~1.55m eye-to-eye alignment between ANCHOR_PINO_SHUTTER_PEEK and ANCHOR_MAN_SHUTTER_OUTSIDE.
+ */
+export const ROOM101_SE_SHUTTER_OPENING = {
+  minY: 1.15,
+  maxY: 2.05,
+  centerY: 1.60,
+  heightM: 0.90,
+  widthM: 1.50,
+  eyeLineY: 1.55,
+} as const;
+
+export const ROOM101_TEACUP_SPEC = {
+  localPos: [2.78, 1.11, -3.21] as const,
+  worldPos: [HERO_INN_LOT.x + 2.78, 1.11, HERO_INN_LOT.z - 3.21] as const,
+  tableTopY: 1.11,
+  ripplePeriodSec: 2.0,
+} as const;
+
+export interface MobSquareAnchorSpec {
+  name: string;
+  index: number;
+  position: [number, number, number];
+  yawRad: number;
+  zone: 'shutter_crowd' | 'square_flank';
+  blocksEscapeCorridor: boolean;
+  faceTarget: string;
+  surface: string;
+}
+
+export interface Room101AnchorSpec {
+  name:
+    | 'ANCHOR_KAZE_ROOM101'
+    | 'ANCHOR_PINO_SHUTTER_PEEK'
+    | 'ANCHOR_MAN_SHUTTER_OUTSIDE';
+  position: [number, number, number];
+  yawRad: number;
+  faceTarget: string;
+  surface: string;
+}
+
+export const ROOM101_SE_WINDOW_WORLD = {
+  x: HERO_INN_LOT.x + 4.20,
+  y: ROOM101_SE_SHUTTER_OPENING.centerY,
+  z: HERO_INN_LOT.z + 4.90,
+} as const;
+
+/**
+ * Locked v3 Room 101 interior & exterior confrontation anchors:
+ * - ANCHOR_KAZE_ROOM101: grounded in Room 101 flat bike bay facing -X out the 1.35m doorway
+ * - ANCHOR_PINO_SHUTTER_PEEK: grounded inside Room 101 facing +Z straight out the SE shutter
+ * - ANCHOR_MAN_SHUTTER_OUTSIDE: grounded 0.45m outside the SE wall facing -Z into Room 101
+ */
+export function getRoom101AnchorSpecs(): Room101AnchorSpec[] {
+  const streetY = getGroundY(ROOM101_SE_WINDOW_WORLD.x, ROOM101_SE_WINDOW_WORLD.z + 0.45);
+  return [
+    {
+      name: 'ANCHOR_KAZE_ROOM101',
+      position: [Number((HERO_INN_LOT.x + 2.15).toFixed(3)), 0.42, Number((HERO_INN_LOT.z + 1.325).toFixed(3))],
+      yawRad: Number((-Math.PI * 0.5).toFixed(4)),
+      faceTarget: 'HERO_INN_ROOM101_DOOR_PIVOT',
+      surface: 'room101_floor',
+    },
+    {
+      name: 'ANCHOR_PINO_SHUTTER_PEEK',
+      position: [Number(ROOM101_SE_WINDOW_WORLD.x.toFixed(3)), 0.42, Number((HERO_INN_LOT.z + 4.18).toFixed(3))],
+      yawRad: 0,
+      faceTarget: 'ANCHOR_MAN_SHUTTER_OUTSIDE',
+      surface: 'room101_floor',
+    },
+    {
+      name: 'ANCHOR_MAN_SHUTTER_OUTSIDE',
+      position: [
+        Number(ROOM101_SE_WINDOW_WORLD.x.toFixed(3)),
+        Number(streetY.toFixed(4)),
+        Number((ROOM101_SE_WINDOW_WORLD.z + 0.45).toFixed(3)),
+      ],
+      yawRad: Number(Math.PI.toFixed(4)),
+      faceTarget: 'ANCHOR_PINO_SHUTTER_PEEK',
+      surface: 'street',
+    },
+  ];
+}
+
+/**
+ * Returns 20 pre-validated ground-contact staggered crowd anchor specs packed directly
+ * outside Room 101's South-East window, all oriented facing directly at the window,
+ * guaranteed >= 0.95m pairwise center-to-center spacing, zero wall/stall overlap,
+ * and cleanly tagged with zone + blocksEscapeCorridor.
+ */
+export function getRoom101MobSquareAnchorSpecs(): MobSquareAnchorSpec[] {
+  const winX = ROOM101_SE_WINDOW_WORLD.x; // -63.80
+  const winZ = ROOM101_SE_WINDOW_WORLD.z; // +48.90
+  const specs: MobSquareAnchorSpec[] = [];
+
+  // 3 staggered semi-circular crowd arcs (5 + 7 + 8 = 20 mob anchors) packed outside Room 101's SE window
+  // with guaranteed >= 1.15m pairwise shoulder clearance, >= 1.85m wall clearance, and clear Dawn escape lane (x <= -69.6).
+  const rows: Array<{
+    count: number;
+    radius: number;
+    arcSpanRad: number;
+    phaseOffset: number;
+    zone: 'shutter_crowd' | 'square_flank';
+  }> = [
+    { count: 5, radius: 3.15, arcSpanRad: 1.84, phaseOffset: 0.04, zone: 'shutter_crowd' },
+    { count: 7, radius: 4.58, arcSpanRad: 1.98, phaseOffset: -0.04, zone: 'shutter_crowd' },
+    { count: 8, radius: 6.08, arcSpanRad: 2.06, phaseOffset: 0.05, zone: 'square_flank' },
+  ];
+
+  let idx = 0;
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    for (let i = 0; i < row.count; i++) {
+      const u = row.count > 1 ? i / (row.count - 1) - 0.5 : 0;
+      const angJitter = Math.sin(idx * 4.71 + r * 2.13) * 0.04;
+      const radJitter = Math.cos(idx * 3.19 + r * 1.37) * 0.12;
+      const ang = u * row.arcSpanRad + row.phaseOffset + angJitter;
+      const dist = row.radius + radJitter;
+      const wx = Math.max(-69.1, winX + Math.sin(ang) * dist);
+      const wz = winZ + Math.max(1.85, Math.cos(ang) * dist);
+      const wy = getGroundY(wx, wz);
+      const yawRad = Math.atan2(winX - wx, winZ - wz);
+      const blocksEscapeCorridor = wx < -69.4 || wz > 56.2;
+      specs.push({
+        name: `ANCHOR_MOB_SQUARE_${String(idx).padStart(2, '0')}`,
+        index: idx,
+        position: [Number(wx.toFixed(3)), Number(wy.toFixed(4)), Number(wz.toFixed(3))],
+        yawRad: Number(yawRad.toFixed(4)),
+        zone: row.zone,
+        blocksEscapeCorridor,
+        faceTarget: 'ROOM101_SE_SHUTTER_ASSEMBLY',
+        surface: 'street',
+      });
+      idx++;
+    }
+  }
+  return specs;
+}
+
+function buildClawScrapeDecalTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  let s = 99417;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  // 4-finger frantic claw-rake sets tearing across shutter wood & limestone sill
+  const sets: Array<[number, number, number, number]> = [
+    [135, 95, 22, 165],
+    [290, 125, -18, 185],
+    [215, 235, 14, 150],
+    [350, 265, -24, 130],
+    [110, 285, 18, 140],
+  ];
+  for (const [bx, by, tilt, len] of sets) {
+    for (let f = 0; f < 4; f++) {
+      const fx = bx + (f - 1.5) * 14 + (rand() - 0.5) * 4;
+      const fy = by + Math.abs(f - 1.5) * 8 + (rand() - 0.5) * 6;
+      const flen = len * (0.78 + rand() * 0.34);
+
+      // Deep dark gouge core
+      ctx.strokeStyle = 'rgba(20, 16, 14, 0.72)';
+      ctx.lineWidth = 4.2 + rand() * 2.0;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.quadraticCurveTo(fx + tilt * 0.45, fy + flen * 0.5, fx + tilt, fy + flen);
+      ctx.stroke();
+
+      // Pale splintered wood/stone rim highlight along each claw groove
+      ctx.strokeStyle = 'rgba(222, 208, 184, 0.78)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(fx + 2.6, fy + 1.0);
+      ctx.quadraticCurveTo(fx + tilt * 0.45 + 2.6, fy + flen * 0.5, fx + tilt + 2.4, fy + flen);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 // ============================================================================
 // MATERIAL-MERGED STATIC GEOMETRY BATCHER (KEEPS DRAW CALLS ULTRA-LOW)
@@ -530,6 +735,7 @@ function addFramedWindowToBatch(
   winH: number,
   facingDir: 1 | -1,
   withShutters: boolean,
+  openSightline = false,
 ): void {
   const f = facingDir; // +1 faces +Z, -1 faces -Z
   const sillZ = outerZ - f * 0.04;
@@ -567,26 +773,30 @@ function addFramedWindowToBatch(
     true,
   );
 
-  // Recessed timber frame & cross mullions
+  // Recessed timber frame
   const frameT = 0.07;
   batch.addBox(winW, frameT, 0.14, materials.houseTimberDark, cx, cy + winH * 0.5 - frameT * 0.5, glassZ, 0, 0, 0, false, true);
   batch.addBox(winW, frameT, 0.14, materials.houseTimberDark, cx, cy - winH * 0.5 + frameT * 0.5, glassZ, 0, 0, 0, false, true);
   for (const sx of [-1, 1]) {
     batch.addBox(frameT, winH, 0.14, materials.houseTimberDark, cx + sx * (winW * 0.5 - frameT * 0.5), cy, glassZ, 0, 0, 0, false, true);
   }
-  batch.addBox(0.05, winH - 0.08, 0.08, materials.houseTimberDark, cx, cy, glassZ, 0, 0, 0, false, false);
-  batch.addBox(winW - 0.08, 0.05, 0.08, materials.houseTimberDark, cx, cy + 0.05, glassZ, 0, 0, 0, false, false);
 
-  // Warm recessed glass pane (double-sided visual for interior & exterior views)
-  const paneGeo = new THREE.PlaneGeometry(winW - 0.12, winH - 0.12);
-  batch.add(
-    paneGeo,
-    materials.windowGlassWarm,
-    composeMatrix(cx, cy, glassZ - f * 0.02, 0, f === 1 ? 0 : Math.PI, 0),
-    false,
-    false,
-  );
-  paneGeo.dispose();
+  // Open sightline shutter windows (Room 101 SE) omit center mullions & opaque glass for clear eye-to-eye LOS
+  if (!openSightline) {
+    batch.addBox(0.05, winH - 0.08, 0.08, materials.houseTimberDark, cx, cy, glassZ, 0, 0, 0, false, false);
+    batch.addBox(winW - 0.08, 0.05, 0.08, materials.houseTimberDark, cx, cy + 0.05, glassZ, 0, 0, 0, false, false);
+
+    // Warm recessed glass pane (double-sided visual for interior & exterior views)
+    const paneGeo = new THREE.PlaneGeometry(winW - 0.12, winH - 0.12);
+    batch.add(
+      paneGeo,
+      materials.windowGlassWarm,
+      composeMatrix(cx, cy, glassZ - f * 0.02, 0, f === 1 ? 0 : Math.PI, 0),
+      false,
+      false,
+    );
+    paneGeo.dispose();
+  }
 
   if (withShutters) {
     const leafW = winW * 0.49;
@@ -731,10 +941,13 @@ export function buildHeroInnPass4(
   // Stone foundation slab (y = -0.40..+0.40m)
   permBatch.addBox(W + 0.08, 0.80, D + 0.08, materials.housePlinthStone, 0, 0, 0, 0, 0, 0, false, true);
 
-  // 1F Wide-plank oak reception floor (y = 0.42m)
-  permBatch.addBox(W - wallT * 1.6, 0.06, D - wallT * 1.6, materials.innFloorWood, 0, floorY - 0.01, 0, 0, 0, 0, false, true);
+  // 1F Wide-plank oak reception floor (y = 0.42m) + low-slope porch wheel ramp tagged explicitly walkableSurface = true
+  // so v3 getGroundY(x, z, refY) hits exact interior floor & porch ramp height without ever snapping to the roof!
+  const walkableFloorBatch = new MaterialBatcher();
+  walkableFloorBatch.addBox(W - wallT * 1.6, 0.06, D - wallT * 1.6, materials.innFloorWood, 0, floorY - 0.01, 0, 0, 0, 0, false, true);
 
   // SAFEGUARD #4: CARVED FRONT (+Z) 1F STONE PLINTH WALL (kept named for worldAudit.ts!)
+  // Room 101 SE shutter window (x ∈ [3.45, 4.95]) locked strictly to [1.15m, 2.05m] above exterior street height!
   const doorCenterX = -2.20;
   const doorHalfW = 1.35 * 0.5; // Exact 1.35m clear walkable entrance
   const doorTopY = floorY + 2.45;
@@ -743,7 +956,12 @@ export function buildHeroInnPass4(
     { x0: doorCenterX - doorHalfW, x1: doorCenterX + doorHalfW, y0: floorY, y1: doorTopY },
     { x0: -5.15, x1: -3.75, y0: floorY + 0.95, y1: floorY + 2.35 },
     { x0: 0.25, x1: 1.95, y0: floorY + 0.95, y1: floorY + 2.35 },
-    { x0: 3.45, x1: 4.95, y0: floorY + 0.95, y1: floorY + 2.35 },
+    {
+      x0: 3.45,
+      x1: 4.95,
+      y0: ROOM101_SE_SHUTTER_OPENING.minY,
+      y1: ROOM101_SE_SHUTTER_OPENING.maxY,
+    },
   ]);
   const front1FWall = new THREE.Mesh(front1FGeo, materials.housePlinthStone);
   front1FWall.name = 'HERO_INN_CARVED_FRONT_WALL';
@@ -757,7 +975,7 @@ export function buildHeroInnPass4(
   const rampLen = 1.54;
   const rampRise = floorY;
   const rampSlope = Math.atan2(rampRise, rampLen);
-  permBatch.addRoundedBox(
+  walkableFloorBatch.addRoundedBox(
     1.56,
     0.10,
     Math.hypot(rampLen, rampRise),
@@ -772,6 +990,14 @@ export function buildHeroInnPass4(
     true,
     true,
   );
+  const walkableFloorGroup = new THREE.Group();
+  walkableFloorGroup.name = 'HERO_INN_WALKABLE_FLOOR_AND_RAMP';
+  walkableFloorGroup.userData.walkableSurface = true;
+  walkableFloorBatch.flushTo(walkableFloorGroup, 'HERO_INN_WALKABLE_FLOOR_AND_RAMP');
+  walkableFloorGroup.traverse((c) => {
+    c.userData.walkableSurface = true;
+  });
+  permanentShell.add(walkableFloorGroup);
   // Subtle stone cheek curbs flanking the wheel ramp + mossy side steps for pedestrians
   permBatch.addRoundedBox(0.32, 0.20, 0.86, 0.02, materials.sidewalkCurbStone, doorCenterX - 0.94, 0.10, hd + 0.58, 0, 0, 0, true, true);
   permBatch.addRoundedBox(0.32, 0.22, 0.52, 0.02, materials.sidewalkCurbStone, doorCenterX - 0.94, 0.30, hd + 0.24, 0, 0, 0, true, true);
@@ -859,8 +1085,8 @@ export function buildHeroInnPass4(
       permBatch.addCylinder(0.295, 0.295, 0.055, 10, materials.castIronDark, bx, bandY, bz, 0, 0, 0, false, false);
     }
   }
-  for (const px of [-4.45, 1.10, 4.20]) {
-    // Timber window planter boxes sitting below front 1F windows
+  // Planter boxes under Lobby & Center windows ONLY (keep SE Room 101 window clear for Friendly Man standing 0.45m outside!)
+  for (const px of [-4.45, 1.10]) {
     permBatch.addRoundedBox(1.38, 0.30, 0.36, 0.02, materials.weatheredTimber, px, floorY + 0.68, hd + 0.20);
     permBatch.addBox(1.26, 0.08, 0.26, planterSoilMat, px, floorY + 0.80, hd + 0.20, 0, 0, 0, false, false);
     for (let k = -2; k <= 2; k++) {
@@ -871,9 +1097,22 @@ export function buildHeroInnPass4(
   }
 
   // Front 1F carved windows with animated shutters
+  // Room 101 SE window (x=4.20) locked to [1.15m, 2.05m] with openSightline=true for clear eye-to-eye LOS!
   addFramedWindowToBatch(permBatch, materials, permShutters, -4.45, floorY + 1.65, hd, 1.4, 1.4, 1, true);
   addFramedWindowToBatch(permBatch, materials, permShutters, 1.10, floorY + 1.65, hd, 1.7, 1.4, 1, true);
-  addFramedWindowToBatch(permBatch, materials, permShutters, 4.20, floorY + 1.65, hd, 1.5, 1.4, 1, true);
+  addFramedWindowToBatch(
+    permBatch,
+    materials,
+    permShutters,
+    4.20,
+    ROOM101_SE_SHUTTER_OPENING.centerY,
+    hd,
+    ROOM101_SE_SHUTTER_OPENING.widthM,
+    ROOM101_SE_SHUTTER_OPENING.heightM,
+    1,
+    false,
+    true,
+  );
 
   // Back (-Z) 1F Carved Stone Wall with Ground-Floor Room 101 North Window overlooking Main Avenue!
   const north1FWinX = 1.45;
@@ -1317,7 +1556,7 @@ export function buildHeroInnPass4(
   permBatch.addRoundedBox(1.48, 0.11, 0.32, 0.04, blanketMat, bedX, floorY + 0.72, bedZ - 0.18);
   permBatch.addRoundedBox(0.86, 0.18, 0.44, 0.07, linenMat, bedX, floorY + 0.75, bedZ - 0.70, 0.12, 0, 0);
 
-  // Bedside Table with Glowing Brass Oil Lamp on Floor 1 (x = +2.62, z = -3.35)
+  // Bedside Table with Glowing Brass Oil Lamp + Loop-20 Bedside Teacup (`PROP_TEACUP`) on Floor 1 (x = +2.62, z = -3.35)
   const btX = 2.62;
   const btZ = -3.35;
   permBatch.addRoundedBox(0.58, 0.64, 0.52, 0.02, materials.barrelOak, btX, floorY + 0.32, btZ);
@@ -1325,6 +1564,315 @@ export function buildHeroInnPass4(
   permBatch.addCylinder(0.08, 0.10, 0.08, 10, materials.innKeyBrass, btX, floorY + 0.73, btZ, 0, 0, 0, false, false);
   permBatch.addCylinder(0.055, 0.075, 0.22, 10, materials.lanternEmissive, btX, floorY + 0.87, btZ, 0, 0, 0, false, false);
   permBatch.addCylinder(0.035, 0.055, 0.06, 10, materials.innKeyBrass, btX, floorY + 1.00, btZ, 0, 0, 0, false, false);
+
+  // =========================================================================
+  // 3A. LOOP-20 ROOM 101 HORROR PROPS:
+  //     - Bedside `PROP_TEACUP` with 2.0s concentric ripple shader (normal / stutter / stop)
+  //     - South-East Window hinged slatted shutters (`ROOM101_SE_SHUTTER_ASSEMBLY`),
+  //       cracking wooden latch (`PROP_SHUTTER_LATCH`), and exterior claw-scrape decal
+  //     - 20 Pre-Validated Ground-Contact Mob Anchors (`ANCHOR_MOB_SQUARE_00..19`)
+  // =========================================================================
+  const teacupGroup = new THREE.Group();
+  teacupGroup.name = 'PROP_TEACUP';
+  teacupGroup.position.set(
+    ROOM101_TEACUP_SPEC.localPos[0],
+    ROOM101_TEACUP_SPEC.localPos[1],
+    ROOM101_TEACUP_SPEC.localPos[2],
+  );
+  teacupGroup.userData.rippleMode = 'normal' as TeacupRippleMode;
+  teacupGroup.userData.ripplePeriodSec = ROOM101_TEACUP_SPEC.ripplePeriodSec;
+
+  const porcelainMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#ebe5d8'),
+    roughness: 0.20,
+    metalness: 0.04,
+  });
+  disposableMats.push(porcelainMat);
+
+  // Glazed porcelain saucer + teacup body + curved ear handle (merged cleanly into 1 mesh!)
+  const cupBatch = new MaterialBatcher();
+  const saucerPts = [
+    new THREE.Vector2(0.004, 0.0),
+    new THREE.Vector2(0.042, 0.0),
+    new THREE.Vector2(0.072, 0.012),
+    new THREE.Vector2(0.076, 0.016),
+    new THREE.Vector2(0.046, 0.009),
+    new THREE.Vector2(0.004, 0.007),
+  ];
+  const saucerGeo = new THREE.LatheGeometry(saucerPts, 18);
+  cupBatch.add(saucerGeo, porcelainMat, undefined, true, true);
+  saucerGeo.dispose();
+
+  const cupPts = [
+    new THREE.Vector2(0.004, 0.008),
+    new THREE.Vector2(0.032, 0.010),
+    new THREE.Vector2(0.046, 0.034),
+    new THREE.Vector2(0.050, 0.082),
+    new THREE.Vector2(0.046, 0.084),
+    new THREE.Vector2(0.042, 0.038),
+    new THREE.Vector2(0.028, 0.018),
+    new THREE.Vector2(0.004, 0.016),
+  ];
+  const cupGeo = new THREE.LatheGeometry(cupPts, 18);
+  cupBatch.add(cupGeo, porcelainMat, undefined, true, true);
+  cupGeo.dispose();
+
+  const handleGeo = new THREE.TorusGeometry(0.021, 0.0045, 6, 12, Math.PI * 1.15);
+  cupBatch.add(handleGeo, porcelainMat, composeMatrix(0.050, 0.052, 0, 0, 0, -Math.PI * 0.56), false, false);
+  handleGeo.dispose();
+  cupBatch.flushTo(teacupGroup, 'PROP_TEACUP_PORCELAIN');
+
+  // Tea surface with 2.0s concentric ripple shader supporting normal | stutter | stop!
+  const teacupUniforms = {
+    uRippleTime: { value: 0 },
+    uRippleMode: { value: 0 }, // 0 = normal, 1 = stutter, 2 = stop
+  };
+  const teaLiquidMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#2c1608'),
+    roughness: 0.09,
+    metalness: 0.06,
+    envMapIntensity: 1.15,
+  });
+  teaLiquidMat.customProgramCacheKey = () => 'room101_teacup_ripple_v1';
+  teaLiquidMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRippleTime = teacupUniforms.uRippleTime;
+    shader.uniforms.uRippleMode = teacupUniforms.uRippleMode;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vTeaUv;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vTeaUv = uv;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uRippleTime;
+        uniform float uRippleMode;
+        varying vec2 vTeaUv;`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        vec2 teaRel = (vTeaUv - vec2(0.5)) * 2.0;
+        float teaR = length(teaRel);
+        float teaActive = step(uRippleMode, 1.5); // 0 when mode == 2 (stop)
+        float isStutter = step(0.5, uRippleMode) * teaActive;
+        // Exact 2.0s (0.5Hz) concentric ripple wave; stutter hitches phase on eerie freeze frames!
+        float normPhase = fract(uRippleTime / 2.0);
+        float stutterStep = floor(uRippleTime * 5.0) / 5.0;
+        float stutterHitch = step(0.32, fract(uRippleTime * 0.75));
+        float stutterPhase = fract(mix(stutterStep, uRippleTime, stutterHitch * 0.45) / 2.0);
+        float rPhase = mix(normPhase, stutterPhase, isStutter);
+        float ringWave = sin(teaR * 22.0 - rPhase * 6.2831853 * 2.0) * exp(-teaR * 1.45);
+        float ringPulse = (0.35 + 0.65 * sin(rPhase * 3.14159265)) * mix(1.0, 0.45 + 0.85 * stutterHitch, isStutter);
+        vec2 radialDir = teaR > 0.001 ? teaRel / teaR : vec2(0.0);
+        float amp = 0.24 * ringWave * ringPulse * teaActive;
+        normal = normalize(normal + vec3(radialDir.x * amp, radialDir.y * amp, 0.0));`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        vec2 teaRelE = (vTeaUv - vec2(0.5)) * 2.0;
+        float teaRE = length(teaRelE);
+        float teaActiveE = step(uRippleMode, 1.5);
+        float isStutterE = step(0.5, uRippleMode) * teaActiveE;
+        float normPhaseE = fract(uRippleTime / 2.0);
+        float stutterStepE = floor(uRippleTime * 5.0) / 5.0;
+        float stutterHitchE = step(0.32, fract(uRippleTime * 0.75));
+        float rPhaseE = mix(normPhaseE, fract(mix(stutterStepE, uRippleTime, stutterHitchE * 0.45) / 2.0), isStutterE);
+        float crest = smoothstep(0.65, 0.98, sin(teaRE * 22.0 - rPhaseE * 6.2831853 * 2.0)) * exp(-teaRE * 1.35) * teaActiveE;
+        totalEmissiveRadiance += vec3(0.45, 0.26, 0.09) * crest * (0.28 + 0.22 * isStutterE);`,
+      );
+  };
+  disposableMats.push(teaLiquidMat);
+
+  const teaDiscGeo = new THREE.CircleGeometry(0.043, 24);
+  teaDiscGeo.rotateX(-Math.PI * 0.5);
+  const teaDisc = new THREE.Mesh(teaDiscGeo, teaLiquidMat);
+  teaDisc.name = 'PROP_TEACUP_LIQUID';
+  teaDisc.position.y = 0.072;
+  teacupGroup.add(teaDisc);
+  room101Group.add(teacupGroup);
+
+  // South-East Window Interactive Slatted Shutters (`ROOM101_SE_SHUTTER_ASSEMBLY`),
+  // Cracking Wooden Latch (`PROP_SHUTTER_LATCH`), and Exterior Claw-Scrape Decal!
+  // Locked strictly to [1.15m, 2.05m] above exterior street height (center 1.60m, height 0.90m)!
+  const seWinX = 4.20;
+  const seWinY = ROOM101_SE_SHUTTER_OPENING.centerY;
+  const seWinW = ROOM101_SE_SHUTTER_OPENING.widthM;
+  const seWinH = ROOM101_SE_SHUTTER_OPENING.heightM;
+  const seShutterRoot = new THREE.Group();
+  seShutterRoot.name = 'ROOM101_SE_SHUTTER_ASSEMBLY';
+  seShutterRoot.position.set(seWinX, seWinY, hd + 0.05);
+  seShutterRoot.userData.openingMinY = ROOM101_SE_SHUTTER_OPENING.minY;
+  seShutterRoot.userData.openingMaxY = ROOM101_SE_SHUTTER_OPENING.maxY;
+  permanentShell.add(seShutterRoot);
+
+  const buildSlattedShutterLeaf = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.name = side < 0 ? 'ROOM101_SE_SHUTTER_L' : 'ROOM101_SE_SHUTTER_R';
+    pivot.position.set(side * (seWinW * 0.5), 0, 0);
+    const leafW = seWinW * 0.5;
+    const leafH = seWinH - 0.04;
+    const cx = -side * (leafW * 0.5); // Extends inward toward meeting seam when closed (rotation.y = 0)
+
+    const b = new MaterialBatcher();
+    // Outer oak stiles & rails (strictly positive-scale geometry!)
+    b.addRoundedBox(0.085, leafH, 0.052, 0.008, materials.shutterWood, cx - leafW * 0.5 + 0.042, 0, 0);
+    b.addRoundedBox(0.085, leafH, 0.052, 0.008, materials.shutterWood, cx + leafW * 0.5 - 0.042, 0, 0);
+    b.addRoundedBox(leafW, 0.085, 0.052, 0.008, materials.shutterWood, cx, leafH * 0.5 - 0.042, 0);
+    b.addRoundedBox(leafW, 0.085, 0.052, 0.008, materials.shutterWood, cx, -leafH * 0.5 + 0.042, 0);
+
+    // 6 Angled louvered wooden slats so moonlight & mob silhouettes peek through cleanly!
+    const slatW = leafW - 0.16;
+    for (const sy of [-0.28, -0.17, -0.06, 0.06, 0.17, 0.28]) {
+      b.addBox(slatW, 0.068, 0.020, materials.weatheredTimber, cx, sy, 0.004, 0.42, 0, 0);
+    }
+    // Forged iron strap hinges
+    for (const hy of [-0.27, 0.27]) {
+      b.addBox(0.32, 0.052, 0.072, materials.castIronDark, -side * 0.16, hy, 0.015, 0, 0, 0, false, false);
+    }
+    b.flushTo(pivot, side < 0 ? 'ROOM101_SE_SHUTTER_L_MESH' : 'ROOM101_SE_SHUTTER_R_MESH');
+    return pivot;
+  };
+
+  const seShutterLeft = buildSlattedShutterLeaf(-1);
+  const seShutterRight = buildSlattedShutterLeaf(1);
+  seShutterRoot.add(seShutterLeft, seShutterRight);
+
+  // Separate Cracking / Splintering Wooden Latch (`PROP_SHUTTER_LATCH`) positioned at lower rail (-0.24m -> 1.36m world Y)
+  // so cracking the shutter leaves open at setShutterProgress(0.35, 0) keeps the ~1.55m eye-to-eye sightline 100% clear!
+  const shutterLatchGroup = new THREE.Group();
+  shutterLatchGroup.name = 'PROP_SHUTTER_LATCH';
+  shutterLatchGroup.position.set(0, -0.24, 0.055);
+  seShutterRoot.add(shutterLatchGroup);
+
+  const latchLeftHalf = new THREE.Group();
+  latchLeftHalf.name = 'SHUTTER_LATCH_LEFT';
+  latchLeftHalf.position.set(-0.22, 0, 0);
+  const latchLBar = new THREE.Mesh(
+    new RoundedBoxGeometry(0.24, 0.075, 0.045, 1, 0.008),
+    materials.weatheredTimber,
+  );
+  latchLBar.position.set(0.11, 0, 0);
+  latchLBar.castShadow = true;
+  const latchLStaple = new THREE.Mesh(
+    new THREE.BoxGeometry(0.055, 0.11, 0.075),
+    materials.castIronDark,
+  );
+  latchLStaple.position.set(0.02, 0, -0.008);
+  latchLeftHalf.add(latchLBar, latchLStaple);
+  shutterLatchGroup.add(latchLeftHalf);
+
+  const latchRightHalf = new THREE.Group();
+  latchRightHalf.name = 'SHUTTER_LATCH_RIGHT';
+  latchRightHalf.position.set(0.22, 0, 0);
+  const latchRBar = new THREE.Mesh(
+    new RoundedBoxGeometry(0.24, 0.075, 0.045, 1, 0.008),
+    materials.weatheredTimber,
+  );
+  latchRBar.position.set(-0.11, 0, 0);
+  latchRBar.castShadow = true;
+  const latchRStaple = new THREE.Mesh(
+    new THREE.BoxGeometry(0.055, 0.11, 0.075),
+    materials.castIronDark,
+  );
+  latchRStaple.position.set(-0.02, 0, -0.008);
+  latchRightHalf.add(latchRBar, latchRStaple);
+  shutterLatchGroup.add(latchRightHalf);
+
+  // Exterior Claw-Scrape Decal beneath & across the South-East window sill/masonry
+  const clawScrapeTex = buildClawScrapeDecalTexture();
+  disposableTextures.push(clawScrapeTex);
+  const clawScrapeMat = new THREE.MeshStandardMaterial({
+    map: clawScrapeTex,
+    transparent: true,
+    opacity: 0.90,
+    roughness: 0.92,
+    metalness: 0.0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  disposableMats.push(clawScrapeMat);
+  const clawDecalMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.88, 1.18), clawScrapeMat);
+  clawDecalMesh.name = 'ROOM101_CLAW_SCRAPES_DECAL';
+  clawDecalMesh.position.set(seWinX, seWinY - 0.18, hd + 0.042);
+  clawDecalMesh.receiveShadow = true;
+  permanentShell.add(clawDecalMesh);
+
+  // Locked v3 Room 101 interior/exterior story anchors (ANCHOR_KAZE_ROOM101, ANCHOR_PINO_SHUTTER_PEEK, ANCHOR_MAN_SHUTTER_OUTSIDE)
+  const room101AnchorsGroup = new THREE.Group();
+  room101AnchorsGroup.name = 'ROOM101_STORY_ANCHORS';
+  const mobRingGeo = new THREE.RingGeometry(0.24, 0.34, 14);
+  mobRingGeo.rotateX(-Math.PI * 0.5);
+  const mobRingMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#d94646'),
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+  });
+  disposableMats.push(mobRingMat);
+
+  for (const rSpec of getRoom101AnchorSpecs()) {
+    const anchor = new THREE.Group();
+    anchor.name = rSpec.name;
+    anchor.position.set(
+      rSpec.position[0] - HERO_INN_LOT.x,
+      rSpec.position[1],
+      rSpec.position[2] - HERO_INN_LOT.z,
+    );
+    anchor.rotation.y = rSpec.yawRad;
+    anchor.userData.faceTarget = rSpec.faceTarget;
+    anchor.userData.surface = rSpec.surface;
+    const ring = new THREE.Mesh(mobRingGeo, mobRingMat);
+    ring.name = `${rSpec.name}_DEBUG_RING`;
+    ring.position.y = 0.02;
+    ring.visible = false;
+    ring.userData.excludeFromGlbExport = true;
+    ring.userData.isAnchorDebugHelper = true;
+    anchor.add(ring);
+    room101AnchorsGroup.add(anchor);
+  }
+  heroInnGroup.add(room101AnchorsGroup);
+
+  // 20 Pre-Validated Ground-Contact Mob Anchors (`ANCHOR_MOB_SQUARE_00..19`) facing Room 101's SE Window
+  const mobGridGroup = new THREE.Group();
+  mobGridGroup.name = 'ANCHOR_MOB_SQUARE_GRID';
+  for (const spec of getRoom101MobSquareAnchorSpecs()) {
+    const mobAnchor = new THREE.Group();
+    mobAnchor.name = spec.name;
+    // Parented under heroInnGroup -> store local offset so world position equals exact spec.position!
+    mobAnchor.position.set(
+      spec.position[0] - HERO_INN_LOT.x,
+      spec.position[1],
+      spec.position[2] - HERO_INN_LOT.z,
+    );
+    mobAnchor.rotation.y = spec.yawRad;
+    mobAnchor.userData.anchorRole = 'mob_square_crowd';
+    mobAnchor.userData.mobIndex = spec.index;
+    mobAnchor.userData.zone = spec.zone;
+    mobAnchor.userData.blocksEscapeCorridor = spec.blocksEscapeCorridor;
+    mobAnchor.userData.faceTarget = spec.faceTarget;
+    mobAnchor.userData.surface = spec.surface;
+    const ring = new THREE.Mesh(mobRingGeo, mobRingMat);
+    ring.name = `${spec.name}_DEBUG_RING`;
+    ring.position.y = 0.02;
+    ring.visible = false;
+    ring.userData.excludeFromGlbExport = true;
+    ring.userData.isAnchorDebugHelper = true;
+    mobAnchor.add(ring);
+    mobGridGroup.add(mobAnchor);
+  }
+  heroInnGroup.add(mobGridGroup);
 
   // Pino's Travel Desk & Wooden Chair facing the Ground-Floor North Main Avenue Window (x = +1.32, z = -3.68)
   const tdX = 1.32;
@@ -1531,6 +2079,45 @@ export function buildHeroInnPass4(
     maxHeight: ridgeY + 1.68,
   });
 
+  let teacupMode: TeacupRippleMode = 'normal';
+  let latchCracked = false;
+  let latchCrackAnim = 0; // 0 = latched closed, 1 = cracked splintered
+  let seShutterOpenProgress = 0.0; // Deterministic 0..1 opening progress
+  let seShutterExplicitMode = false;
+  let seShutterBaseClosure = 0.92;
+
+  const applySeShutterPose = (): void => {
+    const e = latchCrackAnim * latchCrackAnim * (3 - 2 * latchCrackAnim);
+    if (latchCracked || latchCrackAnim > 0.001) {
+      latchLeftHalf.rotation.set(0.18 * e, -0.35 * e, -0.58 * e);
+      latchLeftHalf.position.set(-0.22 - 0.06 * e, -0.05 * e, 0.04 * e);
+      latchRightHalf.rotation.set(0.45 * e, 0.42 * e, 1.08 * e);
+      latchRightHalf.position.set(0.22 + 0.10 * e, -0.56 * e, 0.09 * e);
+    } else {
+      latchLeftHalf.rotation.set(0, 0, 0);
+      latchLeftHalf.position.set(-0.22, 0, 0);
+      latchRightHalf.rotation.set(0, 0, 0);
+      latchRightHalf.position.set(0.22, 0, 0);
+    }
+
+    let openAngle: number;
+    if (seShutterExplicitMode) {
+      // Deterministic v3 shutter progress: 0 = shut, 0.35 = cracked open (~0.23m center eye slit!), 1 = wide open
+      openAngle = seShutterOpenProgress * 1.62;
+    } else if (latchCracked || latchCrackAnim > 0.001) {
+      openAngle = 0.22 + e * 1.42;
+    } else {
+      openAngle = (1 - seShutterBaseClosure) * 0.14;
+    }
+    seShutterLeft.rotation.y = -openAngle;
+    seShutterRight.rotation.y = openAngle;
+
+    shutterLatchGroup.userData.cracked = latchCracked || latchCrackAnim > 0.05;
+    shutterLatchGroup.userData.crackProgress = Number(latchCrackAnim.toFixed(3));
+    seShutterRoot.userData.openProgress = Number((openAngle / 1.62).toFixed(3));
+  };
+  applySeShutterPose();
+
   function setCutaway(enabled: boolean): void {
     cutawayShell.visible = !enabled;
   }
@@ -1541,12 +2128,59 @@ export function buildHeroInnPass4(
   }
 
   function setShutterClosure(closure01: number): void {
+    seShutterExplicitMode = false;
+    seShutterBaseClosure = Math.max(0, Math.min(1, closure01));
     updateShutterInstancedMesh(permShutterMesh, permShutters, closure01);
     updateShutterInstancedMesh(cutShutterMesh, cutShutters, closure01);
+    applySeShutterPose();
+  }
+
+  function setShutterProgress(open0to1: number, latchSplinter0to1: number): void {
+    seShutterExplicitMode = true;
+    seShutterOpenProgress = Math.max(0, Math.min(1, open0to1));
+    latchCrackAnim = Math.max(0, Math.min(1, latchSplinter0to1));
+    latchCracked = latchCrackAnim > 0.001;
+    applySeShutterPose();
+  }
+
+  function setTeacupRippleMode(mode: TeacupRippleMode): void {
+    teacupMode = mode;
+    teacupUniforms.uRippleMode.value =
+      mode === 'normal' || mode === 'pulse' ? 0 : mode === 'stutter' ? 1 : 2;
+    teacupGroup.userData.rippleMode = mode;
+  }
+
+  function setTeacupState(mode: TeacupRippleMode, timeSec = 0): void {
+    setTeacupRippleMode(mode);
+    teacupUniforms.uRippleTime.value = timeSec;
+  }
+
+  function crackRoom101Latch(): void {
+    seShutterExplicitMode = false;
+    latchCracked = true;
+    latchCrackAnim = Math.max(latchCrackAnim, 0.02);
+    applySeShutterPose();
+  }
+
+  function resetRoom101Latch(): void {
+    seShutterExplicitMode = false;
+    seShutterOpenProgress = 0;
+    latchCracked = false;
+    latchCrackAnim = 0;
+    applySeShutterPose();
+  }
+
+  function update(dt: number, elapsedSec: number): void {
+    teacupUniforms.uRippleTime.value = elapsedSec;
+    if (!seShutterExplicitMode && latchCracked && latchCrackAnim < 1.0) {
+      latchCrackAnim = Math.min(1.0, latchCrackAnim + Math.min(dt, 0.05) * 1.45);
+      applySeShutterPose();
+    }
   }
 
   function dispose(): void {
     unitShutterGeo.dispose();
+    mobRingGeo.dispose();
     for (const tex of disposableTextures) tex.dispose();
     for (const mat of disposableMats) mat.dispose();
   }
@@ -1556,6 +2190,15 @@ export function buildHeroInnPass4(
     setCutaway,
     setRoom101DoorFactor,
     setShutterClosure,
+    setShutterProgress,
+    getShutterProgress: () => ({ open: seShutterOpenProgress, latchSplinter: latchCrackAnim }),
+    setTeacupRippleMode,
+    setTeacupState,
+    getTeacupRippleMode: () => teacupMode,
+    crackRoom101Latch,
+    resetRoom101Latch,
+    isRoom101LatchCracked: () => latchCracked,
+    update,
     dispose,
   };
 }

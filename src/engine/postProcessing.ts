@@ -176,8 +176,8 @@ class HorizonGTAOPass extends Pass {
         uHalfResolution: { value: new THREE.Vector2(hw, hh) },
         uCameraNear: { value: camera.near },
         uCameraFar: { value: camera.far },
-        uRadius: { value: 2.1 },
-        uIntensity: { value: 0.50 },
+        uRadius: { value: 2.0 },
+        uIntensity: { value: 0.42 },
       },
       depthTest: false,
       depthWrite: false,
@@ -213,7 +213,31 @@ class HorizonGTAOPass extends Pass {
     writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget,
   ): void {
-    // 1. Render scene depth into half-res depthTexture target
+    // 1. Render solid architectural/terrain depth into half-res depthTexture target,
+    //    excluding dynamic actorsGroup (so R6 joints & Pino's emissive #FF1E2D red eye never get muddy AO halos),
+    //    thin foliage, alpha-tested leaf cards, grass, wheat, and VFX planes!
+    const hiddenForGtao: THREE.Object3D[] = [];
+    this.scene.traverse((obj) => {
+      if (!obj.visible) return;
+      if (obj.userData?.isActorsGroup || obj.name === 'ACTORS_GROUP') {
+        obj.visible = false;
+        hiddenForGtao.push(obj);
+        return;
+      }
+      if (obj instanceof THREE.Mesh) {
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const isAlphaOrFoliage =
+          Boolean(obj.userData?.skipGtaoDepth) ||
+          Boolean(obj.userData?.excludeFromGlbExport) ||
+          (mat && ((mat as THREE.Material).alphaTest > 0 || (mat as THREE.Material).transparent)) ||
+          /LEAVES|FOLIAGE|GRASS|WHEAT|WILDFLOWER|KASHFUL|SHRUB|GOD_RAY|MIST|SPRAY|FOAM|FOG/i.test(obj.name);
+        if (isAlphaOrFoliage) {
+          obj.visible = false;
+          hiddenForGtao.push(obj);
+        }
+      }
+    });
+
     const prevOverride = this.scene.overrideMaterial;
     const prevBackground = this.scene.background;
     this.scene.overrideMaterial = this.depthMaterial;
@@ -225,6 +249,9 @@ class HorizonGTAOPass extends Pass {
 
     this.scene.overrideMaterial = prevOverride;
     this.scene.background = prevBackground;
+    for (let i = 0; i < hiddenForGtao.length; i++) {
+      hiddenForGtao[i].visible = true;
+    }
 
     // 2. Evaluate Horizon AO at half resolution (0.5x scale)
     this.evalMaterial.uniforms.tDepth.value = this.depthRT.depthTexture;

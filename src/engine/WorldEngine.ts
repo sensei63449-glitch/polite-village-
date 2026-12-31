@@ -11,14 +11,16 @@ import {
   type PotteryCartState,
   type RenderMode,
   type ShutterState,
+  type TeacupRippleMode,
   type TeleportBookmark,
   type TextureSourceMode,
   type TimeOfDayPreset,
 } from '../types/world';
-import { disposeObject3D } from './dispose';
 import {
+  buildAnchorsManifest,
   exportAnchorsManifest,
   exportSceneToGlb,
+  type AnchorsManifestDocument,
   type AnchorsManifestExportResult,
   type GlbExportResult,
 } from './exporter';
@@ -27,33 +29,29 @@ import {
   type LocalAssetManager,
   type LocalPbrLoadSummary,
 } from './localAssetLoader';
-import { createWorldMaterialBank, type WorldMaterialBank } from './materials';
+import type { WorldMaterialBank } from './materials';
 import { createLookDevComposer, type LookDevComposer } from './postProcessing';
 import { createScaleGhostRig, type ScaleGhostRig } from './scaleGhosts';
-import { createSkyLightingRig, type SkyLightingRig } from './skyLighting';
-import { clearSolidFootprints, getGroundY, HERO_INN_LOT } from './spatialLock';
+import type { SkyLightingRig } from './skyLighting';
+import { getGroundY, HERO_INN_LOT } from './spatialLock';
 import { buildDebugBoundsGroup, runWorldAuditAsync } from './worldAudit';
-import { buildMacroTerrainAndRoads } from '../world/terrainBuilder';
-import { buildOctagonalFortress } from '../world/fortressBuilder';
-import { buildTownBlocksPass2 } from '../world/townBlocksBuilder';
-import {
-  buildStreetsAndMarketPass3,
-  type GaslampAnchor,
-} from '../world/streetsBuilder';
-import {
-  buildHeroSouthHornRig,
-  type HornRigBuildResult,
-} from '../world/hornRigBuilder';
-import {
-  buildHeroInnPass4,
-  type HeroInnBuildResult,
-} from '../world/heroInnBuilder';
+import type { FortressBuildResult } from '../world/fortressBuilder';
+import type { GaslampAnchor } from '../world/streetsBuilder';
+import type { HornRigBuildResult } from '../world/hornRigBuilder';
+import type { HeroInnBuildResult } from '../world/heroInnBuilder';
 import { buildOuterBiome } from '../world/outerBiomeBuilder';
 import {
   DEFAULT_RIVER_FLOW_SPEED,
   MAX_RIVER_FLOW_SPEED,
   MIN_RIVER_FLOW_SPEED,
 } from '../world/pass5AlpineRiver';
+import {
+  buildPoliteVillageWorld,
+  V3_CAMERA_MARKERS,
+  type CameraMarkerSpec,
+  type MergeDummyAuditReport,
+  type PoliteVillageAPI,
+} from '../worldModule';
 
 /**
  * Core Pass 1 World Studio Engine for "A Very Polite City".
@@ -119,11 +117,13 @@ export class WorldEngine {
   private setBlossomDensityFn: ((density01: number) => void) | null = null;
   private setShutterClosureFn: ((closure01: number) => void) | null = null;
   private setDoorOpenFactorFn: ((open01: number) => void) | null = null;
-  private setEastGateOpenFactorFn: ((open01: number) => void) | null = null;
   private setPotteryCartStateFn: ((state: PotteryCartState) => void) | null = null;
+  private fortress: FortressBuildResult;
   private hornRig: HornRigBuildResult;
   private heroInn: HeroInnBuildResult;
   private localAssets: LocalAssetManager;
+  private api: PoliteVillageAPI;
+  private disposeBuiltWorld: () => void;
   private gaslampAnchors: GaslampAnchor[] = [];
   private gaslampPool: Array<{
     light: THREE.PointLight;
@@ -173,6 +173,7 @@ export class WorldEngine {
   private currentFps = 60;
   private lastTelemetryMs = 0;
   private activeAuditCancel: (() => void) | null = null;
+  private softwarePaused = false;
 
   constructor(container: HTMLElement, callbacks: WorldEngineCallbacks) {
     this.container = container;
@@ -190,12 +191,9 @@ export class WorldEngine {
       preserveDrawingBuffer: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping =
-      THREE.AgXToneMapping !== undefined
-        ? THREE.AgXToneMapping
-        : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    // Safeguard #1: Smooth Fly strictly capped at 1.0 DPR; Ultra Look-Dev capped at <= 1.25 DPR
+    // Safeguard #1: Smooth Fly capped at 1.0 DPR; Ultra Look-Dev capped at <= 1.25 DPR (<= 1.5 ceiling)
     const initialPr = this.getTargetPixelRatio();
     this.renderer.setPixelRatio(initialPr);
     this.renderer.setSize(width, height);
@@ -211,59 +209,51 @@ export class WorldEngine {
     this.scene = new THREE.Scene();
     this.scene.name = 'A_VERY_POLITE_CITY';
 
-    this.camera = new THREE.PerspectiveCamera(56, width / height, 0.25, 2400);
+    this.camera = new THREE.PerspectiveCamera(56, width / height, 0.15, 2400);
 
-    // Clear registry before building world
-    clearSolidFootprints();
+    // Delegate entire 3D world construction to the zero-side-effect v3 worldModule
+    const built = buildPoliteVillageWorld(this.scene, this.renderer, {
+      isSoftwareGl: this.isSoftwareGl,
+      initialWetness: 0.72,
+      initialPreset: 'sunset',
+      buildOuterBiomeFn: buildOuterBiome,
+    });
+    this.api = built.api;
+    this.disposeBuiltWorld = built.dispose;
+    this.materials = built.internals.materials;
+    this.skyRig = built.internals.skyRig;
+    this.fortress = built.internals.fortress;
+    this.lanternLights = built.internals.lanternLights;
+    this.heroInn = built.internals.heroInn;
+    this.hornRig = built.internals.hornRig;
+    this.gaslampAnchors = built.internals.gaslampAnchors;
+    this.updateMistFn = built.internals.updateMist;
+    this.setShutterClosureFn = built.internals.setShutterClosure;
+    this.setDoorOpenFactorFn = built.internals.setDoorOpenFactor;
+    this.setPotteryCartStateFn = built.internals.setPotteryCartState;
+    if (built.internals.outerBiome) {
+      this.outerBiomeUpdateFn = built.internals.outerBiome.update;
+      this.setGodRaysEnabledFn = built.internals.outerBiome.setGodRaysEnabled;
+      this.setBlossomDensityFn = built.internals.outerBiome.setBlossomDensity;
+    }
 
-    // 1. Unified Procedural Sunlit Highland Sky PMREM IBL & Texel-Snapped Shadows (1024px Smooth Fly default)
-    this.skyRig = createSkyLightingRig(this.renderer, this.scene, this.isSoftwareGl);
+    // Wire deterministic single-frame renderFrame(dt) hook for Playwright stepping
+    built.internals.setRenderFrameImpl((dt = 1 / 60) => {
+      this.api.stepWorld(dt, this.camera.position);
+      this.skyRig.updateTexelSnappedShadow(this.camera);
+      if (this.renderMode === 'ultra' && this.composerRig && !this.isSoftwareGl) {
+        this.composerRig.render();
+        const stats = this.composerRig.getLastSceneStats();
+        this.lastSceneCalls = stats.calls;
+        this.lastSceneTriangles = stats.triangles;
+      } else {
+        this.renderer.render(this.scene, this.camera);
+        this.lastSceneCalls = this.renderer.info.render.calls;
+        this.lastSceneTriangles = this.renderer.info.render.triangles;
+      }
+    });
 
-    // 2. Procedural Surface History PBR Materials (wetMask + wearMask + 4 LD-102 Swaps + Lush Meadow/Foliage)
-    this.materials = createWorldMaterialBank(this.renderer, 0.72);
-    this.materials.updateSunLighting(
-      this.skyRig.getSunDirection(_sunScratch),
-      this.skyRig.getSunIntensityNorm(),
-      this.skyRig.getSunColor(_sunColorScratch),
-      this.skyRig.getRiverSkyColor(_riverSkyScratch),
-      this.skyRig.getSnowAlpenglow(_snowGlowScratch),
-    );
-
-    // 3. Macro World Shell (Pass 1 + Pass 4.5 Reflective River & Stepped Cliff Ledges)
-    const { terrainGroup, streetsGuideGroup, updateMist } =
-      buildMacroTerrainAndRoads(this.materials);
-    this.updateMistFn = updateMist;
-    this.scene.add(terrainGroup);
-
-    const { fortressGroup, lanternLights, setEastGateOpenFactor } = buildOctagonalFortress(this.materials);
-    this.lanternLights = lanternLights;
-    this.setEastGateOpenFactorFn = setEastGateOpenFactor;
-    this.scene.add(fortressGroup);
-
-    // 4. Pass 2 — Populate ALL 12 Radial Urban Blocks + 4 Archway Bridges + Reserved Hero Inn Pad
-    const townBlocksGroup = new THREE.Group();
-    townBlocksGroup.name = 'TOWN_BLOCKS';
-    const pass2Blocks = buildTownBlocksPass2(this.materials);
-    townBlocksGroup.add(pass2Blocks.townBlocksGroup);
-    this.setShutterClosureFn = pass2Blocks.setShutterClosure;
-    this.setDoorOpenFactorFn = pass2Blocks.setDoorOpenFactor;
-    this.scene.add(townBlocksGroup);
-
-    const streetsClutterGroup = new THREE.Group();
-    streetsClutterGroup.name = 'STREETS_CLUTTER';
-    streetsClutterGroup.add(streetsGuideGroup);
-
-    // 4b. Pass 3 — Cambered Roads, Curbs, Concentric Market Square, Roofed Well, Hero Pottery Cart, Props & Wall Gaslamps
-    const pass3Streets = buildStreetsAndMarketPass3(
-      this.materials,
-      pass2Blocks.frontageAnchors,
-    );
-    streetsClutterGroup.add(pass3Streets.streetsGroup);
-    this.gaslampAnchors = pass3Streets.gaslampAnchors;
-    this.setPotteryCartStateFn = pass3Streets.setPotteryCartState;
-    this.scene.add(streetsClutterGroup);
-
-    // 4c. Safeguard #2: Nearest-8 Dynamic Shadowless Gaslamp PointLight Pool (zero shadow overhead, smooth distance fade)
+    // Safeguard #2: Nearest-8 Dynamic Shadowless Gaslamp PointLight Pool (zero shadow overhead, smooth distance fade)
     const gaslampPoolGroup = new THREE.Group();
     gaslampPoolGroup.name = 'DYNAMIC_GASLAMP_POOL';
     for (let i = 0; i < 8; i++) {
@@ -279,58 +269,30 @@ export class WorldEngine {
     }
     this.scene.add(gaslampPoolGroup);
 
-    // 4d. Pass 4 — Walkable Hero Ground-Floor Inn (HERO_INN at -68, +44 with carved entrance & cutaway shell)
-    this.heroInn = buildHeroInnPass4(this.materials);
-    this.scene.add(this.heroInn.heroInnGroup);
-
-    // 4e. Pass 4 — South Canyon 9m Waterwheel & 15m Brass War-Horn Rig (HERO_HORN_RIG, aimed +25° inward)
-    this.hornRig = buildHeroSouthHornRig(this.materials);
-    this.scene.add(this.hornRig.hornRigRoot);
-
-    // 4f. Pass 4.7 — Space Colonization Forest (8 calls), 64m Chunked Meadow/Tall Grass & Wildflowers, God Rays
-    const outerBiome = buildOuterBiome(this.materials);
-    this.outerBiomeUpdateFn = outerBiome.update;
-    this.setGodRaysEnabledFn = outerBiome.setGodRaysEnabled;
-    this.setBlossomDensityFn = outerBiome.setBlossomDensity;
-    this.scene.add(outerBiome.outerBiomeGroup);
-
-    // 4g. Poly Haven 1K Realism Pack Live Loader (background after instant procedural boot) + Local PBR/HDRI Overrides
+    // Poly Haven 1K Realism Pack Live Loader (background after instant procedural boot) + Local PBR/HDRI Overrides
     this.localAssets = createLocalAssetManager(
       this.renderer,
       this.materials,
       this.skyRig,
       () => this.callbacks.onAssetStateChange?.(),
     );
-    this.localAssets.startPolyHavenAutoLoad();
+    if (!this.isSoftwareGl) {
+      window.setTimeout(() => {
+        if (!this.disposed) this.localAssets.startPolyHavenAutoLoad();
+      }, 900);
+    }
 
     const charAnchors = new THREE.Group();
     charAnchors.name = 'CHARACTER_ANCHORS';
     this.scene.add(charAnchors);
 
-    // 5. Hotkey [G] Scale Ghosts & Debug Bounds Overlay (built after all footprints register)
+    // Hotkey [G] Scale Ghosts & Debug Bounds Overlay (built after all footprints register)
     this.scaleGhosts = createScaleGhostRig(this.scene);
     this.debugBounds = buildDebugBoundsGroup();
     this.scene.add(this.debugBounds);
 
-    // 6. Ultra Look-Dev Composer is lazily instantiated ONLY when switching to 'ultra'
-    // so Smooth Fly starts with zero GTAO/Bloom GPU buffer overhead!
-
-    // Start at Main Avenue Archway bookmark framing the Pass 3 street, bridge, Pottery Cart, Market Square & 30m wall
+    // Start at Main Avenue Archway bookmark under Sunset preset (~7.58° West -X)
     this.snapToBookmark(TELEPORT_BOOKMARKS[0]);
-    this.skyRig.setPreset(
-      'sunlit',
-      this.lanternLights,
-      this.materials.lanternEmissive,
-      this.materials.windowGlassWarm,
-      this.materials.gaslampHaloMat,
-    );
-    this.materials.updateSunLighting(
-      this.skyRig.getSunDirection(_sunScratch),
-      this.skyRig.getSunIntensityNorm(),
-      this.skyRig.getSunColor(_sunColorScratch),
-      this.skyRig.getRiverSkyColor(_riverSkyScratch),
-      this.skyRig.getSnowAlpenglow(_snowGlowScratch),
-    );
     this.materials.updateCameraPos(this.camera.position);
     this.outerBiomeUpdateFn?.(0.016, 0, this.windStrength, this.camera.position);
     this.updateNearestGaslamps(1, true);
@@ -342,7 +304,179 @@ export class WorldEngine {
 
     this.bindEvents();
     this.lastTimeMs = performance.now();
-    this.tick();
+
+    // Programmatic verification & Episode-01 Director hooks (cleaned up in dispose)
+    const win = window as unknown as Record<string, unknown>;
+    win.triggerEastGateSlam = () => this.triggerEastGateSlam();
+    win.exportAnchorsManifest = () => this.exportAnchorsJson();
+    win.__politeCityStudio = {
+      setPaused: (paused: boolean) => {
+        this.softwarePaused = paused;
+      },
+      setTimeOfDay: (preset: TimeOfDayPreset) => {
+        this.setTimeOfDay(preset);
+      },
+      setRedEyeMix: (mix01: number) => {
+        this.setRedEyeMix(mix01);
+      },
+      setInnCutaway: (enabled: boolean) => {
+        this.setInnCutaway(enabled);
+      },
+      setRoom101DoorOpen: (open: boolean) => {
+        this.setRoom101DoorOpen(open);
+        this.room101DoorCurrent = open ? 1 : 0;
+        this.heroInn.setRoom101DoorFactor(this.room101DoorCurrent);
+      },
+      setShutterState: (state: ShutterState) => {
+        this.setShutterState(state);
+        this.shutterCurrent = state === 'slammed' ? 1 : 0;
+        this.setShutterClosureFn?.(this.shutterCurrent);
+        this.heroInn.setShutterClosure(this.shutterCurrent);
+      },
+      triggerHeroSpikeBend: () => this.triggerHeroSpikeBend(),
+      setHeroSpikeBend: (bend01: number) => this.setHeroSpikeBend(bend01),
+      resetHeroSpikeBend: () => this.resetHeroSpikeBend(),
+      getHeroSpikeBend: () => this.getHeroSpikeBend(),
+      crackRoom101Latch: () => this.crackRoom101Latch(),
+      resetRoom101Latch: () => this.resetRoom101Latch(),
+      isRoom101LatchCracked: () => this.isRoom101LatchCracked(),
+      setTeacupRippleMode: (mode: TeacupRippleMode) => this.setTeacupRippleMode(mode),
+      getTeacupRippleMode: () => this.getTeacupRippleMode(),
+      shatterGearPin: () => this.shatterGearPin(),
+      resetGearPin: () => this.resetGearPin(),
+      isGearPinShattered: () => this.isGearPinShattered(),
+      getWheelAngularVelocity: () => this.getWheelAngularVelocity(),
+      triggerEastGateSlam: () => this.triggerEastGateSlam(),
+      resetEastGate: () => this.resetEastGate(),
+      isEastGateSlammed: () => this.isEastGateSlammed(),
+      getEastGateClearHeightM: () => this.getEastGateClearHeightM(),
+      stepSim: (dtSec: number) => {
+        const steps = Math.max(1, Math.ceil(dtSec / 0.05));
+        const subDt = dtSec / steps;
+        for (let i = 0; i < steps; i++) {
+          this.elapsedSec += subDt;
+          this.fortress.update(subDt);
+          this.heroInn.update(subDt, this.elapsedSec);
+          this.hornRig.update(subDt, this.elapsedSec, this.riverFlowSpeed);
+          this.materials.updateRiverFlow(subDt, this.elapsedSec, this.riverFlowSpeed);
+          this.materials.updateWind(this.elapsedSec, this.windStrength);
+        }
+        this.renderer.render(this.scene, this.camera);
+        this.lastSceneCalls = this.renderer.info.render.calls;
+        this.lastSceneTriangles = this.renderer.info.render.triangles;
+      },
+      jumpTo: (pos: [number, number, number], lookAt: [number, number, number]) => {
+        this.cameraMode = 'fly';
+        this.snapToBookmark({
+          id: 'custom_inspect',
+          label: 'Inspect',
+          description: '',
+          position: pos,
+          lookAt,
+          preferredMode: 'fly',
+        });
+        this.materials.updateCameraPos(this.camera.position);
+        this.outerBiomeUpdateFn?.(0.016, this.elapsedSec, this.windStrength, this.camera.position);
+        this.fortress.update(0.016);
+        this.heroInn.update(0.016, this.elapsedSec);
+        this.hornRig.update(0.016, this.elapsedSec, this.riverFlowSpeed);
+        this.updateMistFn?.(this.elapsedSec);
+        this.renderer.render(this.scene, this.camera);
+        this.lastSceneCalls = this.renderer.info.render.calls;
+        this.lastSceneTriangles = this.renderer.info.render.triangles;
+      },
+      captureViewPng: (pos: [number, number, number], lookAt: [number, number, number]) => {
+        this.cameraMode = 'fly';
+        this.snapToBookmark({
+          id: 'custom_inspect',
+          label: 'Inspect',
+          description: '',
+          position: pos,
+          lookAt,
+          preferredMode: 'fly',
+        });
+        this.materials.updateCameraPos(this.camera.position);
+        this.outerBiomeUpdateFn?.(0.016, this.elapsedSec, this.windStrength, this.camera.position);
+        this.fortress.update(0.016);
+        this.heroInn.update(0.016, this.elapsedSec);
+        this.hornRig.update(0.016, this.elapsedSec, this.riverFlowSpeed);
+        this.updateMistFn?.(this.elapsedSec);
+        this.renderer.render(this.scene, this.camera);
+        this.lastSceneCalls = this.renderer.info.render.calls;
+        this.lastSceneTriangles = this.renderer.info.render.triangles;
+        return this.renderer.domElement.toDataURL('image/png');
+      },
+      api: this.api,
+      runMergeDummyAudit: () => this.runMergeDummyAudit(),
+      setMergeDummyPreview: (enabled: boolean) => this.setMergeDummyPreview(enabled),
+      jumpToCameraMarker: (id: CameraMarkerSpec['id']) => {
+        const m = V3_CAMERA_MARKERS.find((c) => c.id === id);
+        if (!m) return false;
+        this.camera.fov = m.fov;
+        this.camera.updateProjectionMatrix();
+        this.cameraMode = 'fly';
+        this.snapToBookmark({
+          id: m.id,
+          label: m.id,
+          description: '',
+          position: m.pos,
+          lookAt: m.lookAt,
+          preferredMode: 'fly',
+        });
+        this.materials.updateCameraPos(this.camera.position);
+        this.outerBiomeUpdateFn?.(0.016, this.elapsedSec, this.windStrength, this.camera.position);
+        this.renderer.render(this.scene, this.camera);
+        this.lastSceneCalls = this.renderer.info.render.calls;
+        this.lastSceneTriangles = this.renderer.info.render.triangles;
+        return true;
+      },
+      runAudit: () =>
+        new Promise<AuditReport>((resolve) => {
+          this.runWorldAudit((report) => {
+            if (report.status === 'complete') resolve(report);
+          });
+        }),
+      getAnchorsManifest: () => buildAnchorsManifest(this.scene),
+      exportAnchorsManifest: () => this.exportAnchorsJson(),
+      getStats: () => {
+        const seenTex = new Set<THREE.Texture>();
+        let maxTexDim = 0;
+        let estVramBytes = 0;
+        this.scene.traverse((obj) => {
+          const mats = (obj as THREE.Mesh).material;
+          const list = Array.isArray(mats) ? mats : mats ? [mats] : [];
+          for (const m of list) {
+            for (const val of Object.values(m as unknown as Record<string, unknown>)) {
+              if (val instanceof THREE.Texture && !seenTex.has(val)) {
+                seenTex.add(val);
+                const img = val.image as { width?: number; height?: number } | undefined;
+                const w = img?.width ?? 0;
+                const h = img?.height ?? 0;
+                if (w > maxTexDim) maxTexDim = w;
+                if (h > maxTexDim) maxTexDim = h;
+                if (w > 0 && h > 0) estVramBytes += Math.round(w * h * 4 * 1.33);
+              }
+            }
+          }
+        });
+        return {
+          drawCalls: this.lastSceneCalls,
+          triangles: this.lastSceneTriangles,
+          textureCount: seenTex.size,
+          maxTextureDim: maxTexDim,
+          estTextureVramMB: Number((estVramBytes / (1024 * 1024)).toFixed(2)),
+          shadowMapType: this.renderer.shadowMap.type,
+          isPcfShadowMap: this.renderer.shadowMap.type === THREE.PCFShadowMap,
+          isSoftwareGl: this.isSoftwareGl,
+        };
+      },
+    };
+
+    if (this.isSoftwareGl) {
+      this.timeoutId = window.setTimeout(this.tick, 50);
+    } else {
+      this.tick();
+    }
   }
 
   private bindEvents(): void {
@@ -646,16 +780,42 @@ export class WorldEngine {
       this.skyRig.getRiverSkyColor(_riverSkyScratch),
       this.skyRig.getSnowAlpenglow(_snowGlowScratch),
     );
-    // Automatic town curfew rules:
-    // - At Dusk Lockdown & Night: ALL windows slam tightly shut and ALL street doors close.
-    // - During Daytime (Sunlit / Overcast / Sunset): Shutters open and select street/shop doors swing open.
-    if (preset === 'night' || preset === 'dusk') {
+    // Automatic Loop-20 curfew rules:
+    // - Full Moon & Red-Eye Sky: town shutters slam shut and street doors lock.
+    // - Sunset & Dawn: shutters open and street doors unlock.
+    // (East Gatehouse remains propped half-open at ~2.14m clear until triggerEastGateSlam() is called.)
+    if (preset === 'night_1' || preset === 'full_moon' || preset === 'red_eye') {
       this.shutterTarget = 1;
       this.doorOpenTarget = 0;
     } else {
       this.shutterTarget = 0;
       this.doorOpenTarget = 1;
     }
+    this.hornRig.setRedEyeMix(this.skyRig.getRedEyeMix());
+  }
+
+  public setRedEyeMix(mix01: number): void {
+    this.api.setRedEyeMix(mix01);
+  }
+
+  public getRedEyeMix(): number {
+    return this.api.getRedEyeMix();
+  }
+
+  public getApi(): PoliteVillageAPI {
+    return this.api;
+  }
+
+  public runMergeDummyAudit(): MergeDummyAuditReport {
+    return this.api.runMergeDummyAudit();
+  }
+
+  public setMergeDummyPreview(enabled: boolean): void {
+    this.api.setMergeDummyPreview(enabled);
+  }
+
+  public isMergeDummyPreviewEnabled(): boolean {
+    return this.api.isMergeDummyPreviewEnabled();
   }
 
   public setShutterState(state: ShutterState): void {
@@ -675,6 +835,74 @@ export class WorldEngine {
     this.room101DoorTarget = open ? 1 : 0;
   }
 
+  public triggerHeroSpikeBend(): void {
+    this.fortress.triggerHeroSpikeBend();
+  }
+
+  public setHeroSpikeBend(bend01: number): void {
+    this.fortress.setHeroSpikeBend(bend01);
+  }
+
+  public resetHeroSpikeBend(): void {
+    this.fortress.resetHeroSpikeBend();
+  }
+
+  public getHeroSpikeBend(): number {
+    return this.fortress.getHeroSpikeBend();
+  }
+
+  public crackRoom101Latch(): void {
+    this.heroInn.crackRoom101Latch();
+  }
+
+  public resetRoom101Latch(): void {
+    this.heroInn.resetRoom101Latch();
+  }
+
+  public isRoom101LatchCracked(): boolean {
+    return this.heroInn.isRoom101LatchCracked();
+  }
+
+  public setTeacupRippleMode(mode: TeacupRippleMode): void {
+    this.heroInn.setTeacupRippleMode(mode);
+  }
+
+  public getTeacupRippleMode(): TeacupRippleMode {
+    return this.heroInn.getTeacupRippleMode();
+  }
+
+  public shatterGearPin(): void {
+    this.hornRig.shatterGearPin();
+  }
+
+  public resetGearPin(): void {
+    this.hornRig.resetGearPin();
+  }
+
+  public isGearPinShattered(): boolean {
+    return this.hornRig.isGearPinShattered();
+  }
+
+  public getWheelAngularVelocity(): number {
+    return this.hornRig.getWheelAngularVelocity();
+  }
+
+  public triggerEastGateSlam(): void {
+    this.fortress.triggerEastGateSlam();
+  }
+
+  public resetEastGate(): void {
+    this.fortress.resetEastGate();
+  }
+
+  public isEastGateSlammed(): boolean {
+    return this.fortress.isEastGateSlammed();
+  }
+
+  public getEastGateClearHeightM(): number {
+    return this.fortress.getEastGateClearHeightM();
+  }
+
   public setTextureSourceMode(mode: TextureSourceMode): void {
     this.localAssets.setTextureSourceMode(mode);
   }
@@ -685,6 +913,10 @@ export class WorldEngine {
 
   public triggerHornBlast(): void {
     this.hornRig.triggerBlast();
+  }
+
+  public getAnchorsManifest(): AnchorsManifestDocument {
+    return buildAnchorsManifest(this.scene);
   }
 
   public getLocalPbrSlots(): LocalPbrSlotState[] {
@@ -748,6 +980,11 @@ export class WorldEngine {
 
   public setDebugBoundsVisible(visible: boolean): void {
     this.debugBounds.visible = visible;
+    this.scene.traverse((obj) => {
+      if (obj.userData?.isAnchorDebugHelper) {
+        obj.visible = visible;
+      }
+    });
   }
 
   public toggleScaleGhosts(): boolean {
@@ -1001,7 +1238,7 @@ export class WorldEngine {
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     if (typeof gl.fenceSync !== 'function') {
-      this.timeoutId = window.setTimeout(cb, 80);
+      this.timeoutId = window.setTimeout(cb, 900);
       return;
     }
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1013,17 +1250,21 @@ export class WorldEngine {
       }
       const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
       if (state === gl.UNSIGNALED) {
-        this.timeoutId = window.setTimeout(poll, 5);
+        this.timeoutId = window.setTimeout(poll, 15);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.timeoutId = window.setTimeout(cb, 80);
+        this.timeoutId = window.setTimeout(cb, 900);
       }
     };
-    this.timeoutId = window.setTimeout(poll, 5);
+    this.timeoutId = window.setTimeout(poll, 15);
   }
 
   private tick = (): void => {
     if (this.disposed) return;
+    if (this.isSoftwareGl && this.softwarePaused) {
+      this.timeoutId = window.setTimeout(this.tick, 250);
+      return;
+    }
 
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastTimeMs) / 1000);
@@ -1041,7 +1282,8 @@ export class WorldEngine {
     // 1. Update damped camera navigation
     this.updateCamera(dt);
 
-    // 2. Update fast-flowing glacial river rapids, rolling wind shaders, 90m shadow camera pos, drifting leaves & 16m waterwheel
+    // 2. Update black-silt river rapids, rolling wind shaders, 90m shadow camera pos, drifting leaves,
+    // fortress triggers (East Gate slam + bending spike), Room 101 teacup/latch, & 16m waterwheel
     this.materials.updateRiverFlow(dt, this.elapsedSec, this.riverFlowSpeed);
     this.materials.updateWind(this.elapsedSec, this.windStrength);
     this.materials.updateCameraPos(this.camera.position);
@@ -1051,6 +1293,8 @@ export class WorldEngine {
       this.windStrength,
       this.camera.position,
     );
+    this.fortress.update(dt);
+    this.heroInn.update(dt, this.elapsedSec);
     this.hornRig.update(dt, this.elapsedSec, this.riverFlowSpeed);
     this.updateMistFn?.(this.elapsedSec);
 
@@ -1069,9 +1313,9 @@ export class WorldEngine {
       this.heroInn.setShutterClosure(this.shutterCurrent);
     }
 
-    // 2b-ii. Smoothly damp arched street doors & matching East Gatehouse portcullis/doors (Daytime/Sunset open <-> Dusk/Night closed)
+    // 2b-ii. Smoothly damp arched town street doors (East Gatehouse portcullis stays propped half-open at ~2.14m until triggerEastGateSlam)
     if (
-      (this.setDoorOpenFactorFn || this.setEastGateOpenFactorFn) &&
+      this.setDoorOpenFactorFn &&
       Math.abs(this.doorOpenTarget - this.doorOpenCurrent) > 0.0005
     ) {
       this.doorOpenCurrent = THREE.MathUtils.damp(
@@ -1083,8 +1327,7 @@ export class WorldEngine {
       if (Math.abs(this.doorOpenTarget - this.doorOpenCurrent) < 0.002) {
         this.doorOpenCurrent = this.doorOpenTarget;
       }
-      this.setDoorOpenFactorFn?.(this.doorOpenCurrent);
-      this.setEastGateOpenFactorFn?.(this.doorOpenCurrent);
+      this.setDoorOpenFactorFn(this.doorOpenCurrent);
     }
 
     // 2b-iii. Smoothly damp interactive ground-floor Room 101 wooden door
@@ -1156,14 +1399,14 @@ export class WorldEngine {
     }
 
     this.scaleGhosts.dispose();
-    this.hornRig.dispose();
-    this.heroInn.dispose();
     this.localAssets.dispose();
     this.composerRig?.dispose();
-    this.skyRig.dispose();
-    this.materials.dispose();
-    disposeObject3D(this.scene);
+    this.disposeBuiltWorld();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    const win = window as unknown as Record<string, unknown>;
+    delete win.__politeCityStudio;
+    delete win.triggerEastGateSlam;
+    delete win.exportAnchorsManifest;
   }
 }
